@@ -20,14 +20,14 @@ MIN_OPEN_INTERVAL = 2.0   # Minimum time between door open operations
 # Cấu hình camera
 CAMERA_WIDTH = 640
 CAMERA_HEIGHT = 480
-MAX_STABLE_FRAMES = 30
+MAX_STABLE_FRAMES = 10
 
 # Cấu hình nhận diện
 RECOGNITION_THRESHOLD = 0.7  # Ngưỡng tin cậy khi nhận diện
 SHOW_WINDOW = True
 
 # API Configuration
-API_BASE_URL = "https://ac5e-1-53-55-51.ngrok-free.app"  # Base URL for the backend API
+API_BASE_URL = " https://8402-118-69-70-166.ngrok-free.app"  # Base URL for the backend API
 API_TIMEOUT = 10  # API request timeout in seconds
 ENABLE_API_VERIFICATION = True  # Whether to verify employee access with the API
 LOG_ACCESS_TO_API = True  # Whether to log access events to the API
