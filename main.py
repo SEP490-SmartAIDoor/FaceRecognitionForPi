@@ -2,83 +2,278 @@
 import time
 import cv2
 import os
+import platform
+import uuid
+import threading
+import numpy as np
+import queue
+from concurrent.futures import ThreadPoolExecutor
 
-# Thiết lập biến môi trường để tránh lỗi với picamera2
-os.environ["PICAMERA2_PREVIEW_DISPLAY"] = "null"
+# Check system environment
+IS_RASPBERRY_PI = platform.system() == "Linux" and platform.machine().startswith(("arm", "aarch"))
+print(f"[INFO] Running on: {platform.system()} {platform.machine()}")
+print(f"[INFO] Raspberry Pi detected: {IS_RASPBERRY_PI}")
 
-# Import các module tùy chỉnh
+# Import custom modules
 from face_recognizer import SimpleFaceRecognizer
 from door_controller import DoorController
 from ui_helper import UIHelper
+from api_service import create_api_service_from_config
+from access_logger import AccessLogger, AccessLogType
 import config
 
 
 class FaceRecognitionDoorSystem:
     def __init__(self):
-        # Khởi tạo camera sử dụng OpenCV thay vì picamera2
-        print("[INFO] Khởi tạo camera...")
-        self.camera = cv2.VideoCapture(0)  # Sử dụng camera đầu tiên
+        # Initialize camera
+        print("[INFO] Initializing camera...")
+        self.camera = None
+        self.init_camera()
 
-        if not self.camera.isOpened():
-            print("[ERROR] Không thể mở camera. Vui lòng kiểm tra kết nối.")
-            exit(1)
-
-        # Thiết lập độ phân giải camera
-        self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-        self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-
-        # Khởi tạo bộ nhận diện khuôn mặt
+        # Initialize face recognizer
         self.face_recognizer = SimpleFaceRecognizer(threshold=config.RECOGNITION_THRESHOLD)
         self.face_recognizer.load_employee_db(config.MODEL_PATH)
 
-        # Khởi tạo điều khiển cửa
+        # Initialize door controller
         self.door_controller = DoorController(
             pin_a1a=config.MOTOR_PIN_A1A,
             pin_a2b=config.MOTOR_PIN_A2B
         )
 
-        # Khởi tạo trình hỗ trợ UI
+        # Initialize UI helper
         self.ui_helper = UIHelper()
         self.ui_helper.max_frames = config.MAX_STABLE_FRAMES
 
-        print("[INFO] Hệ thống nhận diện khuôn mặt đã được khởi tạo")
+        # Initialize API service if enabled
+        self.api_service = None
+        if hasattr(config, 'ENABLE_API_VERIFICATION') and config.ENABLE_API_VERIFICATION:
+            self.api_service = create_api_service_from_config(config)
+            print(f"[INFO] API service initialized with URL: {config.API_BASE_URL}")
+        else:
+            print("[INFO] API verification is disabled")
+
+        # Initialize access logger
+        self.access_logger = AccessLogger(
+            api_service=self.api_service,
+            log_to_api=getattr(config, 'LOG_ACCESS_TO_API', False)
+        )
+
+        # Set up employee information cache
+        self.recognized_employee_info = {}
+        self.api_lock = threading.Lock()
+
+        # Set up API request queue and thread pool for async processing
+        self.api_request_queue = queue.Queue()
+        self.api_thread_pool = ThreadPoolExecutor(max_workers=2)
+        self.api_worker_thread = threading.Thread(target=self.api_worker, daemon=True)
+        self.api_worker_thread.start()
+
+        # Set up frame processing variables
+        self.current_processing_id = None
+        self.last_api_call_time = 0
+        self.api_throttle_interval = 0.5  # seconds between API calls
+
+        print("[INFO] Face recognition system initialized")
+
+    def api_worker(self):
+        """Background worker thread to process API requests"""
+        while True:
+            try:
+                # Get request from queue
+                request = self.api_request_queue.get()
+                if request is None:
+                    break
+
+                employee_id = request
+
+                # Check cache first
+                with self.api_lock:
+                    cache_entry = self.recognized_employee_info.get(employee_id)
+                    # Return if we have a fresh cache entry (less than 30 seconds old)
+                    if cache_entry and (time.time() - cache_entry.get('last_verified', 0)) < 30:
+                        self.api_request_queue.task_done()
+                        continue
+
+                # Make actual API call
+                try:
+                    print(f"[INFO] Making API call to verify employee ID: {employee_id}")
+                    response = self.api_service.fetch_employee_by_id(employee_id)
+
+                    if response.success and response.data:
+                        # Extract data from the response according to the new structure
+                        employee_name = response.data.employeeName
+
+                        # Get status from enum - assuming EmployeeStatus.Active = 1
+                        is_active = response.data.Status == 1
+                        status_str = "Active" if is_active else "Inactive"
+
+                        # Update cache
+                        with self.api_lock:
+                            self.recognized_employee_info[employee_id] = {
+                                'employee_name': employee_name,
+                                'is_authorized': is_active,
+                                'last_verified': time.time(),
+                                'api_message': f"API: {status_str}"
+                            }
+
+                        print(f"[INFO] API result: {status_str}, Name: {employee_name}")
+                    else:
+                        error_message = response.message or "Employee information not found"
+                        print(f"[WARNING] API did not return valid data: {error_message}")
+
+                        # Add to cache to prevent repeated failed calls
+                        with self.api_lock:
+                            self.recognized_employee_info[employee_id] = {
+                                'employee_name': "",  # Don't display anything if verification fails
+                                'is_authorized': False,
+                                'last_verified': time.time(),
+                                'api_message': error_message
+                            }
+                except Exception as e:
+                    error_msg = f"API Error: {str(e)}"
+                    print(f"[ERROR] {error_msg}")
+
+                    # Add to cache to prevent repeated failed calls
+                    with self.api_lock:
+                        self.recognized_employee_info[employee_id] = {
+                            'employee_name': "",  # Don't display anything if verification fails
+                            'is_authorized': False,
+                            'last_verified': time.time(),
+                            'api_message': error_msg
+                        }
+
+                self.api_request_queue.task_done()
+            except Exception as e:
+                print(f"[ERROR] Error in API worker thread: {e}")
+                if self.api_request_queue.qsize() > 0:
+                    self.api_request_queue.task_done()
+
+    def init_camera(self):
+        # Try to open camera
+        try:
+            self.camera = cv2.VideoCapture(0)
+
+            if not self.camera.isOpened():
+                print("[ERROR] Cannot open camera. Please check connection.")
+                if IS_RASPBERRY_PI:
+                    print("[INFO] Trying special camera settings for Raspberry Pi...")
+                    # Try additional techniques for Raspberry Pi
+                    os.system('sudo modprobe bcm2835-v4l2')  # Load V4L2 driver
+                    time.sleep(1)
+                    self.camera = cv2.VideoCapture(0)
+
+                    if not self.camera.isOpened():
+                        print("[ERROR] Still cannot open camera. Using dummy camera.")
+
+            # Set camera resolution if camera is open
+            if self.camera.isOpened():
+                self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+
+                # Improve camera buffer settings to reduce lag
+                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Set buffer size to minimum
+
+                print(f"[INFO] Camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+        except Exception as e:
+            print(f"[ERROR] Error initializing camera: {e}")
+            print("[INFO] Using dummy camera.")
+
+    def get_employee_info_from_cache(self, employee_id):
+        """Get employee information from cache"""
+        with self.api_lock:
+            if employee_id in self.recognized_employee_info:
+                info = self.recognized_employee_info[employee_id]
+                return (
+                    info.get('is_authorized', False),
+                    info.get('employee_name', ""),  # Return empty string if not found
+                    info.get('api_message', "From cache")
+                )
+            return False, "Verifying...", "Pending verification"  # Default values
+
+    def request_employee_verification(self, employee_id):
+        """Queue an employee verification request for async processing"""
+        current_time = time.time()
+
+        # Check if we need to throttle API calls
+        if current_time - self.last_api_call_time < self.api_throttle_interval:
+            return
+
+        self.last_api_call_time = current_time
+
+        # Add to queue for processing
+        try:
+            self.api_request_queue.put(employee_id)
+        except Exception as e:
+            print(f"[ERROR] Error adding to API queue: {e}")
 
     def process_frame(self, frame):
-        # Tạo giao diện người dùng và lấy vị trí khung nhận diện
+        # Create UI interface and get detection box position
         processed_frame, (box_x, box_y, box_width, box_height) = self.ui_helper.draw_ui(
             frame,
             self.door_controller.is_door_open()
         )
 
-        # Trích xuất vùng khuôn mặt từ khung
+        # Extract face region from frame
         face_region = frame[box_y:box_y + box_height, box_x:box_x + box_width]
 
-        if face_region.size > 0:  # Đảm bảo vùng cắt hợp lệ
-            name, confidence = self.face_recognizer.recognize(face_region)
+        if face_region.size > 0:  # Ensure valid crop region
+            employee_id, confidence = self.face_recognizer.recognize(face_region)
 
-            if name is not None:
-                # Cập nhật UI với kết quả nhận diện
+            if employee_id is not None:
+                # Queue API verification - this is non-blocking
+                self.request_employee_verification(employee_id)
+
+                # Get from cache (will be populated by async worker thread)
+                is_authorized, employee_name, api_message = self.get_employee_info_from_cache(employee_id)
+
+                # Display name or verification status message
+                display_name = employee_name if employee_name else "Verifying..."
+
+                # Update UI with recognition results
                 processed_frame, _ = self.ui_helper.draw_ui(
                     frame,
                     self.door_controller.is_door_open(),
-                    name=name,
+                    name=display_name,
                     confidence=confidence
                 )
 
-                # Kiểm tra xem có phải ID được ủy quyền và nhận diện ổn định không
-                if name in config.AUTHORIZED_IDS and self.ui_helper.is_stable_detection(name):
-                    # Kiểm tra các điều kiện để mở cửa
+                # Check if authorized and detection is stable
+                if is_authorized and self.ui_helper.is_stable_detection(employee_id):
+                    # Check conditions to open door
                     current_time = time.time()
                     last_open_time = self.door_controller.get_last_open_time()
 
                     if not self.door_controller.is_door_open() and (
                             current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
                         self.door_controller.open_door()
+                        # Log successful access
+                        self.access_logger.log_access(
+                            employee_id=employee_id,
+                            employee_name=employee_name,
+                            log_type=AccessLogType.ENTRY,
+                            success=True,
+                            message=api_message,
+                            async_log=True  # Use async logging
+                        )
                     elif self.door_controller.is_door_open() and (
                             current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
                         self.door_controller.close_door()
+                elif self.ui_helper.is_stable_detection(employee_id) and not is_authorized:
+                    # Log denied access
+                    self.access_logger.log_access(
+                        employee_id=employee_id,
+                        employee_name=employee_name if employee_name else f"Unknown {employee_id}",
+                        log_type=AccessLogType.DENIED,
+                        success=False,
+                        message=f"Access denied: {api_message}",
+                        async_log=True  # Use async logging
+                    )
+                    # Display access denied message
+                    cv2.putText(processed_frame, "ACCESS DENIED",
+                                (int(frame.shape[1] / 2) - 150, 30),
+                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
             else:
-                # Cập nhật UI khi không nhận diện được
+                # Update UI when no recognition
                 processed_frame, _ = self.ui_helper.draw_ui(
                     frame,
                     self.door_controller.is_door_open(),
@@ -88,51 +283,141 @@ class FaceRecognitionDoorSystem:
         return processed_frame
 
     def run(self):
-        """Chạy hệ thống nhận diện khuôn mặt"""
+        """Run the face recognition system"""
         try:
-            print("[INFO] Đang khởi động hệ thống nhận diện khuôn mặt...")
+            print("[INFO] Starting face recognition system...")
+            frame_counter = 0
+            last_fps_check = time.time()
+            frames_count = 0
+
+            # Prepare a dummy frame if camera doesn't work
+            dummy_frame = None
 
             while True:
-                # Lấy khung hình từ camera
-                ret, frame = self.camera.read()
+                # Get frame from camera (or create dummy frame)
+                if self.camera is not None and self.camera.isOpened():
+                    ret, frame = self.camera.read()
+                    if not ret:
+                        print("[WARNING] Cannot read frame from camera.")
+                        if dummy_frame is None:
+                            # Create dummy frame
+                            dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
+                            cv2.putText(dummy_frame, "Camera not working", (50, config.CAMERA_HEIGHT // 2),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+                        frame = dummy_frame
+                else:
+                    if dummy_frame is None:
+                        # Create dummy frame
+                        dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
+                        cv2.putText(dummy_frame, "Camera not working", (50, config.CAMERA_HEIGHT // 2),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+                    frame = dummy_frame
 
-                if not ret:
-                    print("[ERROR] Không thể đọc khung hình từ camera.")
-                    break
-
-                # Xử lý khung hình và hiển thị kết quả
+                # Process frame and display results
                 processed_frame = self.process_frame(frame)
 
-                # Hiển thị khung hình
-                cv2.imshow('Hệ thống Mở cửa bằng Nhận diện khuôn mặt', processed_frame)
+                # Calculate FPS
+                frames_count += 1
+                if time.time() - last_fps_check >= 1.0:
+                    fps = frames_count / (time.time() - last_fps_check)
+                    # Add FPS to frame
+                    cv2.putText(processed_frame, f"FPS: {fps:.2f}", (10, 30),
+                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                    frames_count = 0
+                    last_fps_check = time.time()
 
-                # Thoát nếu nhấn phím 'q'
-                if cv2.waitKey(1) == ord('q'):
-                    break
+                # Display frame if SHOW_WINDOW = True or not on Raspberry Pi
+                if config.SHOW_WINDOW or not IS_RASPBERRY_PI:
+                    cv2.imshow('Camera Face Recognition', processed_frame)
+
+                    # Exit on 'q' key press
+                    if cv2.waitKey(1) == ord('q'):
+                        break
+                else:
+                    # Log for Raspberry Pi when not showing window
+                    frame_counter += 1
+                    if frame_counter % 30 == 0:  # Log every 30 frames
+                        print("[INFO] System running (no GUI display)")
+
+                # Small delay to reduce CPU load
+                time.sleep(0.01)
 
         except KeyboardInterrupt:
-            print("[INFO] Đã dừng hệ thống bởi người dùng")
+            print("[INFO] System stopped by user")
         except Exception as e:
-            print(f"[ERROR] Lỗi không mong muốn: {e}")
+            print(f"[ERROR] Unexpected error: {e}")
         finally:
             self.cleanup()
 
     def cleanup(self):
-        """Dọn dẹp tài nguyên khi kết thúc"""
-        # Giải phóng camera
-        self.camera.release()
+        """Clean up resources when finished"""
+        # Release camera
+        if self.camera is not None and self.camera.isOpened():
+            self.camera.release()
+
         cv2.destroyAllWindows()
 
-        # Giải phóng tài nguyên GPIO
+        # Clean up GPIO resources
         self.door_controller.cleanup()
 
-        print("[INFO] Hệ thống đã dừng và dọn dẹp tài nguyên")
+        # Stop API worker thread
+        try:
+            self.api_request_queue.put(None)  # Signal to stop
+            self.api_thread_pool.shutdown(wait=False)
+        except:
+            pass
+
+        # Log system shutdown
+        try:
+            if hasattr(self, 'access_logger'):
+                self.access_logger.log_access(
+                    employee_id="SYSTEM",
+                    employee_name="System Shutdown",
+                    log_type=AccessLogType.EXIT,
+                    success=True,
+                    message="System stopped normally",
+                    async_log=False  # Ensure log is written before exit
+                )
+        except Exception as e:
+            print(f"[WARNING] Could not write shutdown log: {e}")
+
+        print("[INFO] System stopped and resources cleaned up")
 
 
 if __name__ == "__main__":
-    # Khởi tạo và chạy hệ thống
+    # Initialize and run the system
     try:
         door_system = FaceRecognitionDoorSystem()
+
+        # Log system startup
+        try:
+            if hasattr(door_system, 'access_logger'):
+                door_system.access_logger.log_access(
+                    employee_id="SYSTEM",
+                    employee_name="System Startup",
+                    log_type=AccessLogType.ENTRY,
+                    success=True,
+                    message=f"System started on {platform.system()} {platform.machine()}",
+                    async_log=False
+                )
+        except Exception as e:
+            print(f"[WARNING] Could not write startup log: {e}")
+
+        # Run the system
         door_system.run()
     except Exception as e:
-        print(f"[ERROR] Lỗi khi khởi động hệ thống: {e}")
+        print(f"[ERROR] Error starting system: {e}")
+
+        # Log error if possible
+        try:
+            logger = AccessLogger()
+            logger.log_access(
+                employee_id="SYSTEM",
+                employee_name="System Error",
+                log_type=AccessLogType.ERROR,
+                success=False,
+                message=f"Startup error: {str(e)}",
+                async_log=False
+            )
+        except Exception as log_error:
+            print(f"[ERROR] Could not log error: {log_error}")

@@ -1,80 +1,104 @@
 # ui_helper.py
 import cv2
 import time
+import collections
+
 
 class UIHelper:
-    def __init__(self):
-        self.frame_count = 0
-        self.start_time = time.time()
-        self.fps = 0
-        self.detected_names = []
-        self.max_frames = 3  # Số frame liên tiếp để xác nhận nhận diện ổn định
+    def __init__(self, max_frames=10):
+        # Size for the detection box
+        self.box_width = 300
+        self.box_height = 400
 
-    def calculate_fps(self):
-        """Tính toán FPS hiện tại"""
-        self.frame_count += 1
-        elapsed_time = time.time() - self.start_time
-        if elapsed_time > 1:
-            self.fps = self.frame_count / elapsed_time
-            self.frame_count = 0
-            self.start_time = time.time()
-        return self.fps
+        # Buffer to keep track of recent detections
+        self.detection_buffer = collections.deque(maxlen=max_frames)
+        self.max_frames = max_frames
 
-    def is_stable_detection(self, name):
-        """Kiểm tra xem nhận diện có ổn định không (xuất hiện trong nhiều frame liên tiếp)"""
-        self.detected_names.append(name)
-        if len(self.detected_names) > self.max_frames:
-            self.detected_names.pop(0)
-        return self.detected_names.count(name) >= self.max_frames
+        # Font settings
+        self.font = cv2.FONT_HERSHEY_SIMPLEX
+        self.font_scale = 0.7
+        self.text_color = (255, 255, 255)  # White
+        self.text_thickness = 2
+        self.line_thickness = 2
 
-    def draw_ui(self, frame, door_open, name=None, confidence=None):
-        """Vẽ giao diện người dùng lên khung hình"""
-        processed_frame = frame.copy()
-        frame_height, frame_width = frame.shape[:2]
+        # Colors
+        self.box_color_default = (255, 255, 0)  # Yellow
+        self.box_color_success = (0, 255, 0)  # Green
+        self.box_color_warning = (0, 165, 255)  # Orange
+        self.box_color_error = (0, 0, 255)  # Red
 
-        # Vẽ khung nhận diện ở giữa màn hình
-        box_width = int(frame_width * 0.6)
-        box_height = int(frame_height * 0.8)
-        box_x = (frame_width - box_width) // 2
-        box_y = (frame_height - box_height) // 2
+        # Timestamp for last UI update
+        self.last_update_time = time.time()
 
-        # Vẽ khung màu trắng
-        cv2.rectangle(processed_frame,
-                      (box_x, box_y),
-                      (box_x + box_width, box_y + box_height),
-                      (255, 255, 255), 2)
+    def draw_ui(self, frame, door_open=False, name=None, confidence=0):
+        """Draw UI elements on the frame"""
+        height, width = frame.shape[:2]
 
-        # Thêm text hướng dẫn
-        cv2.putText(processed_frame, "Đưa khuôn mặt vào khung",
-                    (box_x, box_y - 10),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+        # Calculate box position (centered)
+        box_x = (width - self.box_width) // 2
+        box_y = (height - self.box_height) // 2
 
-        # Hiển thị thông tin nhận diện nếu có
-        if name is not None:
-            # Hiển thị tên và độ tin cậy
-            cv2.putText(processed_frame, f"ID: {name}",
-                        (box_x, box_y + box_height + 25),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        # Copy the frame to avoid modifying the original
+        display_frame = frame.copy()
 
-            if confidence is not None:
-                cv2.putText(processed_frame, f"Confidence: {confidence:.2f}",
-                            (box_x, box_y + box_height + 50),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        # Select box color based on detection status
+        if name is not None and confidence >= 0.7:
+            box_color = self.box_color_success
+        elif name is not None and confidence >= 0.5:
+            box_color = self.box_color_warning
         else:
-            # Hiển thị thông báo khi không nhận diện được
-            cv2.putText(processed_frame, "Không nhận diện được",
-                        (box_x, box_y + box_height + 25),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+            box_color = self.box_color_default
 
-        # Hiển thị FPS
-        current_fps = self.calculate_fps()
-        cv2.putText(processed_frame, f"FPS: {current_fps:.1f}",
-                    (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        # Draw detection box
+        cv2.rectangle(display_frame,
+                      (box_x, box_y),
+                      (box_x + self.box_width, box_y + self.box_height),
+                      box_color, self.line_thickness)
 
-        # Hiển thị trạng thái cửa
-        door_status = "Đang mở" if door_open else "Đang đóng"
-        cv2.putText(processed_frame, f"Trạng thái cửa: {door_status}",
-                    (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
-                    (0, 255, 0) if door_open else (0, 0, 255), 2)
+        # Add status text
+        status_text = []
 
-        return processed_frame, (box_x, box_y, box_width, box_height)
+        # Door status
+        door_status = "Door opening" if door_open else "Door closing"
+        status_text.append(door_status)
+
+        # Recognition status
+        if name is not None:
+            conf_percent = int(confidence * 100)
+            status_text.append(f"Face detected: {name} ({conf_percent}%)")
+            # Add to detection buffer for stability calculation
+            self.detection_buffer.append(name)
+        else:
+            status_text.append("Not detecting any face")
+            # Add None to detection buffer
+            self.detection_buffer.append(None)
+
+        # Draw status text
+        text_y = 30
+        for text in status_text:
+            # Draw background for text for better readability
+            text_size = cv2.getTextSize(text, self.font, self.font_scale, self.text_thickness)[0]
+            cv2.rectangle(display_frame,
+                          (10, text_y - 20),
+                          (10 + text_size[0], text_y + 5),
+                          (0, 0, 0), -1)  # Black background
+
+            # Draw text
+            cv2.putText(display_frame, text, (10, text_y),
+                        self.font, self.font_scale, self.text_color, self.text_thickness)
+            text_y += 40
+
+        # Return the processed frame and box position
+        return display_frame, (box_x, box_y, self.box_width, self.box_height)
+
+    def is_stable_detection(self, current_name):
+        """Check if the current detection has been stable for a certain number of frames"""
+        if len(self.detection_buffer) < self.max_frames:
+            return False
+
+        # Count occurrences of the current name in the buffer
+        name_count = sum(1 for name in self.detection_buffer if name == current_name)
+
+        # Return True if the name appears in at least 70% of recent frames
+        stability_threshold = int(self.max_frames * 0.7)
+        return name_count >= stability_threshold
