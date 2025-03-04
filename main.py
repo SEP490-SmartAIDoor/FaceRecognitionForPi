@@ -149,31 +149,26 @@ class FaceRecognitionDoorSystem:
                     self.api_request_queue.task_done()
 
     def init_camera(self):
-        # Try to open camera
         try:
-            self.camera = cv2.VideoCapture(0)
-
-            if not self.camera.isOpened():
-                print("[ERROR] Cannot open camera. Please check connection.")
-                if IS_RASPBERRY_PI:
-                    print("[INFO] Trying special camera settings for Raspberry Pi...")
-                    # Try additional techniques for Raspberry Pi
-                    os.system('sudo modprobe bcm2835-v4l2')  # Load V4L2 driver
-                    time.sleep(1)
-                    self.camera = cv2.VideoCapture(0)
-
-                    if not self.camera.isOpened():
-                        print("[ERROR] Still cannot open camera. Using dummy camera.")
-
-            # Set camera resolution if camera is open
-            if self.camera.isOpened():
-                self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-
-                # Improve camera buffer settings to reduce lag
-                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Set buffer size to minimum
-
-                print(f"[INFO] Camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+            if IS_RASPBERRY_PI:
+                # Try to use picamera2 on Raspberry Pi
+                from picamera2 import Picamera2
+                self.picam2 = Picamera2()
+                config = self.picam2.create_preview_configuration(
+                    main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)}
+                )
+                self.picam2.configure(config)
+                self.picam2.start()
+                self.camera = None  # We'll use picam2 directly
+                print(f"[INFO] PiCamera2 ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+            else:
+                # Default camera access for non-Pi systems
+                self.camera = cv2.VideoCapture(0)
+                if self.camera.isOpened():
+                    self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                    self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                    self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    print(f"[INFO] Camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
         except Exception as e:
             print(f"[ERROR] Error initializing camera: {e}")
             print("[INFO] Using dummy camera.")
@@ -295,7 +290,13 @@ class FaceRecognitionDoorSystem:
 
             while True:
                 # Get frame from camera (or create dummy frame)
-                if self.camera is not None and self.camera.isOpened():
+                if hasattr(self, 'picam2'):
+                    frame = self.picam2.capture_array()
+                    # Convert from BGR to RGB if needed
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    ret = True
+                elif self.camera is not None and self.camera.isOpened():
+                    # Use OpenCV camera
                     ret, frame = self.camera.read()
                     if not ret:
                         print("[WARNING] Cannot read frame from camera.")
