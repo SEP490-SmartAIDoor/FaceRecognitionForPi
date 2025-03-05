@@ -19,3 +19,21 @@ Timestamp,Employee ID,Employee Name,Log Type,Success,Message,System
 2025-03-04 11:58:24,SYSTEM,System Startup,ENTRY,Yes,System started on Windows AMD64,Windows AMD64
 2025-03-04 12:01:51,SYSTEM,System Startup,ENTRY,Yes,System started on Windows AMD64,Windows AMD64
 2025-03-04 12:11:07,SYSTEM,System Startup,ENTRY,Yes,System started on Windows AMD64,Windows AMD64
+2025-03-04 06:26:18,SYSTEM,System Error,ERROR,No,Startup error: Cannot determine SOC peripheral base address,Linux aarch64
+2025-03-04 06:30:56,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 06:31:22,SYSTEM,System Shutdown,EXIT,Yes,System stopped normally,Linux aarch64
+2025-03-04 06:43:11,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 06:43:15,SYSTEM,System Shutdown,EXIT,Yes,System stopped normally,Linux aarch64
+2025-03-04 06:45:03,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 06:45:07,SYSTEM,System Shutdown,EXIT,Yes,System stopped normally,Linux aarch64
+2025-03-04 06:49:24,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 06:51:42,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 06:53:42,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 06:56:54,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 07:00:30,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 07:27:10,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 07:27:26,SYSTEM,System Shutdown,EXIT,Yes,System stopped normally,Linux aarch64
+2025-03-04 07:41:41,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 07:42:08,SYSTEM,System Shutdown,EXIT,Yes,System stopped normally,Linux aarch64
+2025-03-04 07:44:53,SYSTEM,System Startup,ENTRY,Yes,System started on Linux aarch64,Linux aarch64
+2025-03-04 07:45:53,SYSTEM,System Shutdown,EXIT,Yes,System stopped normally,Linux aarch64

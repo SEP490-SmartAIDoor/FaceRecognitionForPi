@@ -151,39 +151,49 @@ class FaceRecognitionDoorSystem:
     def init_camera(self):
         try:
             if IS_RASPBERRY_PI:
-                # Try to use picamera2 on Raspberry Pi
-                from picamera2 import Picamera2
-                self.picam2 = Picamera2()
-                config = self.picam2.create_preview_configuration(
-                    main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)}
-                )
-                self.picam2.configure(config)
-                self.picam2.start()
-                self.camera = None  # We'll use picam2 directly
-                print(f"[INFO] PiCamera2 ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+                try:
+                    # Try to use picamera2 on Raspberry Pi
+                    from picamera2 import Picamera2
+                    self.picam2 = Picamera2()
+                    camera_config = self.picam2.create_preview_configuration(
+                        main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)}
+                    )
+                    self.picam2.configure(camera_config)
+                    self.picam2.start()
+                    self.camera = None  # We'll use picam2 directly
+                    print(f"[INFO] PiCamera2 ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+                    return  # Successfully initialized picamera2
+                except ImportError as e:
+                    print(f"[WARNING] Could not import picamera2: {e}")
+                    print("[INFO] Falling back to OpenCV camera access")
+                    
+                # Try using libcamera-based gstreamer pipeline if picamera2 fails
+                try:
+                    gst_pipeline = (
+                        "libcamerasrc ! video/x-raw, width=640, height=480 ! "
+                        "videoconvert ! appsink"
+                    )
+                    self.camera = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
+                    if self.camera.isOpened():
+                        print("[INFO] Successfully opened camera with GStreamer pipeline")
+                        return
+                    else:
+                        print("[WARNING] Failed to open camera with GStreamer pipeline")
+                except Exception as e:
+                    print(f"[WARNING] GStreamer pipeline failed: {e}")
+            
+            # Default fallback: regular OpenCV camera
+            self.camera = cv2.VideoCapture(0)
+            if self.camera.isOpened():
+                self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                print(f"[INFO] OpenCV camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
             else:
-                # Default camera access for non-Pi systems
-                self.camera = cv2.VideoCapture(0)
-                if self.camera.isOpened():
-                    self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                    self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-                    self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    print(f"[INFO] Camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+                print("[ERROR] Failed to open camera with any method")
         except Exception as e:
             print(f"[ERROR] Error initializing camera: {e}")
             print("[INFO] Using dummy camera.")
-
-    def get_employee_info_from_cache(self, employee_id):
-        """Get employee information from cache"""
-        with self.api_lock:
-            if employee_id in self.recognized_employee_info:
-                info = self.recognized_employee_info[employee_id]
-                return (
-                    info.get('is_authorized', False),
-                    info.get('employee_name', ""),  # Return empty string if not found
-                    info.get('api_message', "From cache")
-                )
-            return False, "Verifying...", "Pending verification"  # Default values
 
     def request_employee_verification(self, employee_id):
         """Queue an employee verification request for async processing"""
