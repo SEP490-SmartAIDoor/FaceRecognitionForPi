@@ -243,8 +243,8 @@ class SignalRClient:
             if company_id is None:
                 company_id = self.company_id
 
-            # Tạo tên file model local dựa vào company_id
-            model_filename = f"{company_id}_model.pkl"
+            # Tạo tên file model local dựa vào model_id
+            model_filename = f"{model_id}_model.pkl"
 
             # Lưu vào thư mục gốc nếu MODELS_DIRECTORY chưa được cấu hình
             if not config.MODELS_DIRECTORY or config.MODELS_DIRECTORY == ".":

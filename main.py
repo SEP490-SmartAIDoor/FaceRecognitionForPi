@@ -33,7 +33,20 @@ class FaceRecognitionDoorSystem:
 
         # Initialize face recognizer
         self.face_recognizer = SimpleFaceRecognizer(threshold=config.RECOGNITION_THRESHOLD)
-        self.face_recognizer.load_employee_db(config.MODEL_PATH)
+
+        # Load model theo đường dẫn trong config
+        try:
+            model_path = os.path.join(config.MODELS_DIRECTORY, config.MODEL_PATH)
+            if os.path.exists(model_path):
+                self.face_recognizer.load_employee_db(model_path)
+                print(f"[INFO] Loaded model from: {model_path}")
+            else:
+                print(f"[WARNING] Model file not found at: {model_path}")
+                # Tìm model mới nhất trong thư mục models nếu không tìm thấy model chỉ định
+                self._load_latest_model()
+        except Exception as e:
+            print(f"[ERROR] Error loading model: {e}")
+            self._load_latest_model()
 
         # Initialize door controller
         self.door_controller = DoorController(
@@ -85,52 +98,45 @@ class FaceRecognitionDoorSystem:
 
         print("[INFO] Face recognition system initialized")
 
-    def init_camera(self):
+    def _load_latest_model(self):
+        """
+        Tìm và tải model mới nhất trong thư mục models
+        """
         try:
-            if IS_RASPBERRY_PI:
-                try:
-                    # Try to use picamera2 on Raspberry Pi
-                    from picamera2 import Picamera2
-                    self.picam2 = Picamera2()
-                    camera_config = self.picam2.create_preview_configuration(
-                        main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)}
-                    )
-                    self.picam2.configure(camera_config)
-                    self.picam2.start()
-                    self.camera = None  # We'll use picam2 directly
-                    print(f"[INFO] PiCamera2 ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
-                    return  # Successfully initialized picamera2
-                except ImportError as e:
-                    print(f"[WARNING] Could not import picamera2: {e}")
-                    print("[INFO] Falling back to OpenCV camera access")
+            # Đảm bảo thư mục models tồn tại
+            if not os.path.exists(config.MODELS_DIRECTORY):
+                os.makedirs(config.MODELS_DIRECTORY)
+                print(f"[INFO] Created models directory: {config.MODELS_DIRECTORY}")
+                return False
 
-                # Try using libcamera-based gstreamer pipeline if picamera2 fails
-                try:
-                    gst_pipeline = (
-                        "libcamerasrc ! video/x-raw, width=640, height=480 ! "
-                        "videoconvert ! appsink"
-                    )
-                    self.camera = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
-                    if self.camera.isOpened():
-                        print("[INFO] Successfully opened camera with GStreamer pipeline")
-                        return
-                    else:
-                        print("[WARNING] Failed to open camera with GStreamer pipeline")
-                except Exception as e:
-                    print(f"[WARNING] GStreamer pipeline failed: {e}")
+            # Tìm tất cả các file pkl trong thư mục models
+            model_files = [f for f in os.listdir(config.MODELS_DIRECTORY) if f.endswith('_model.pkl')]
 
-            # Default fallback: regular OpenCV camera
-            self.camera = cv2.VideoCapture(0)
-            if self.camera.isOpened():
-                self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                print(f"[INFO] OpenCV camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+            if not model_files:
+                print("[WARNING] No model files found in models directory")
+                return False
+
+            # Sắp xếp theo thời gian sửa đổi gần nhất
+            model_files.sort(key=lambda x: os.path.getmtime(os.path.join(config.MODELS_DIRECTORY, x)), reverse=True)
+
+            # Lấy file mới nhất
+            latest_model = model_files[0]
+            model_path = os.path.join(config.MODELS_DIRECTORY, latest_model)
+
+            # Tải model
+            success = self.face_recognizer.load_employee_db(model_path)
+            if success:
+                print(f"[INFO] Loaded latest model: {model_path}")
+                # Cập nhật cấu hình
+                config.MODEL_PATH = latest_model
+                return True
             else:
-                print("[ERROR] Failed to open camera with any method")
+                print(f"[ERROR] Failed to load latest model: {model_path}")
+                return False
+
         except Exception as e:
-            print(f"[ERROR] Error initializing camera: {e}")
-            print("[INFO] Using dummy camera.")
+            print(f"[ERROR] Error loading latest model: {e}")
+            return False
 
     def on_model_update(self, model_path):
         """Callback khi model được cập nhật từ SignalR"""
@@ -143,8 +149,11 @@ class FaceRecognitionDoorSystem:
                 if success:
                     print(f"[INFO] Model successfully updated to: {model_path}")
 
-                    # Cập nhật MODEL_PATH trong config nếu cần
-                    # config.MODEL_PATH = model_path
+                    # Cập nhật MODEL_PATH trong config
+                    # Lấy tên file từ đường dẫn đầy đủ
+                    model_filename = os.path.basename(model_path)
+                    config.MODEL_PATH = model_filename
+                    print(f"[INFO] Updated MODEL_PATH in config to: {model_filename}")
                 else:
                     print(f"[ERROR] Failed to load updated model from: {model_path}")
             else:
