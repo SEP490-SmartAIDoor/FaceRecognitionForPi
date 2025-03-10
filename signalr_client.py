@@ -1,4 +1,3 @@
-# signalr_client.py
 import os
 import time
 import json
@@ -147,15 +146,18 @@ class SignalRClient:
                 return
 
             # Lấy đường dẫn model từ thông tin model
-            model_path = model_info.get("modelPath")
-            if not model_path:
+            if "data" in model_info and "modelPath" in model_info["data"]:
+                model_path = model_info["data"]["modelPath"]
+            elif "modelPath" in model_info:
+                model_path = model_info["modelPath"]
+            else:
                 logger.error("No model path in model info")
                 return
 
             logger.info(f"Deploying model from: {model_path}")
 
             # Tải và cập nhật model
-            self._download_and_update_model(model_path)
+            self._download_and_update_model(model_id, model_path)
 
         except Exception as e:
             logger.error(f"Error processing model deployment event: {str(e)}")
@@ -171,43 +173,60 @@ class SignalRClient:
             dict: Thông tin chi tiết về model hoặc None nếu có lỗi
         """
         try:
-            # Endpoint API để lấy thông tin model
-            api_url = f"{config.API_BASE_URL}/api/models/{model_id}"
+            # Sử dụng API mới để lấy thông tin model
+            api_url = f"{config.API_BASE_URL}/api/model-files/paths/{model_id}"
 
             # Gọi API
             response = requests.get(api_url, timeout=config.API_TIMEOUT)
 
             # Kiểm tra kết quả
             if response.status_code == 200:
-                return response.json()
+                data = response.json()
+                logger.info(f"Retrieved model info: {data}")
+                return data
             else:
-                logger.error(f"API error getting model info: {response.status_code}, {response.text}")
-                return None
+                # Thử API cũ nếu API mới không hoạt động
+                api_url = f"{config.API_BASE_URL}/api/models/{model_id}"
+                response = requests.get(api_url, timeout=config.API_TIMEOUT)
+
+                if response.status_code == 200:
+                    logger.info("Retrieved model info using fallback API")
+                    return response.json()
+                else:
+                    logger.error(f"API error getting model info: {response.status_code}, {response.text}")
+                    return None
 
         except Exception as e:
             logger.error(f"Error getting model info: {str(e)}")
             return None
 
-    def _download_and_update_model(self, model_path):
+    def _download_and_update_model(self, model_id, model_path):
         """
         Tải model từ đường dẫn và cập nhật vào hệ thống
 
         Args:
+            model_id: ID của model
             model_path: Đường dẫn đến file model trên server
         """
         try:
             # Tạo tên file model local
             model_filename = os.path.basename(model_path)
-            local_model_path = os.path.join(config.MODELS_DIRECTORY, model_filename)
+
+            # Lưu vào thư mục gốc nếu MODELS_DIRECTORY chưa được cấu hình
+            if not config.MODELS_DIRECTORY or config.MODELS_DIRECTORY == ".":
+                local_model_path = model_filename
+            else:
+                local_model_path = os.path.join(config.MODELS_DIRECTORY, model_filename)
 
             logger.info(f"Downloading model to: {local_model_path}")
 
-            # Tải model từ server
-            model_url = model_path
-            if not model_url.startswith(('http://', 'https://')):
-                model_url = f"{config.API_BASE_URL}/models/{model_path}"
+            # Sử dụng API mới để tải model
+            model_url = f"{config.API_BASE_URL}/api/model-files/{model_id}"
 
-            response = requests.get(model_url, timeout=60)  # Timeout dài hơn vì file model có thể lớn
+            logger.info(f"Downloading model from URL: {model_url}")
+
+            # Tải model từ server với timeout dài hơn vì file model có thể lớn
+            response = requests.get(model_url, timeout=120)
 
             # Kiểm tra kết quả
             if response.status_code == 200:
@@ -217,18 +236,55 @@ class SignalRClient:
 
                 logger.info(f"Model downloaded successfully to: {local_model_path}")
 
-                # Cập nhật đường dẫn model trong cấu hình
+                # Cập nhật đường dẫn model trong cấu hình và tạo file trigger
                 self._update_config(local_model_path)
 
                 # Gọi callback nếu có
                 if self.model_update_callback:
                     self.model_update_callback(local_model_path)
 
+                # Báo cáo trạng thái thành công lên server (nếu có triển khai)
+                try:
+                    self._report_deployment_status(model_id, True, f"Successfully deployed to {self.device_id}")
+                except Exception as report_ex:
+                    logger.error(f"Error reporting success: {str(report_ex)}")
             else:
-                logger.error(f"Error downloading model: {response.status_code}, {response.text}")
+                error_msg = f"Error downloading model: {response.status_code}, {response.text}"
+                logger.error(error_msg)
+
+                # Báo cáo lỗi lên server (nếu có triển khai)
+                try:
+                    self._report_deployment_status(model_id, False, error_msg)
+                except Exception as report_ex:
+                    logger.error(f"Error reporting failure: {str(report_ex)}")
 
         except Exception as e:
-            logger.error(f"Error downloading and updating model: {str(e)}")
+            error_msg = f"Error downloading and updating model: {str(e)}"
+            logger.error(error_msg)
+
+            # Báo cáo lỗi lên server (nếu có triển khai)
+            try:
+                self._report_deployment_status(model_id, False, error_msg)
+            except Exception as report_ex:
+                logger.error(f"Error reporting exception: {str(report_ex)}")
+
+    def _report_deployment_status(self, model_id, success, message):
+        """
+        Báo cáo trạng thái triển khai lên server
+
+        Args:
+            model_id: ID của model
+            success: Trạng thái triển khai (thành công hay thất bại)
+            message: Thông báo chi tiết
+        """
+        if self.connection and self.connected:
+            try:
+                # Gọi phương thức ReportDeploymentStatus trên hub
+                self.connection.send("ReportDeploymentStatus",
+                                     [self.device_id, self.company_id, model_id, success, message])
+                logger.info(f"Reported deployment status to server: {success}, {message}")
+            except Exception as e:
+                logger.error(f"Error reporting deployment status: {str(e)}")
 
     def _update_config(self, model_path):
         """
@@ -238,12 +294,23 @@ class SignalRClient:
             model_path: Đường dẫn đến file model mới
         """
         try:
+            # Cập nhật MODEL_PATH trong config.py (nếu cần)
+            # Note: Điều này sẽ không thay đổi file config.py thực tế
+            # nhưng có thể được sử dụng trong môi trường runtime
+            config.MODEL_PATH = model_path
+
             # Tạo file trigger để thông báo cập nhật model
-            trigger_path = os.path.join(os.path.dirname(model_path), "model_updated.trigger")
+            if os.path.dirname(model_path):
+                trigger_path = os.path.join(os.path.dirname(model_path), "model_updated.trigger")
+            else:
+                # Nếu model_path là tên file đơn thuần, tạo trigger trong thư mục hiện tại
+                trigger_path = "model_updated.trigger"
+
             with open(trigger_path, 'w') as f:
                 f.write(f"{time.time()}")
 
             logger.info(f"Created model update trigger file: {trigger_path}")
+            logger.info(f"Updated MODEL_PATH to: {model_path}")
 
         except Exception as e:
             logger.error(f"Error updating config: {str(e)}")
