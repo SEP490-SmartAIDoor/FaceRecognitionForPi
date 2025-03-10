@@ -8,8 +8,6 @@ import threading
 import numpy as np
 import queue
 from concurrent.futures import ThreadPoolExecutor
-import ctypes
-from screeninfo import get_monitors
 
 # Check system environment
 IS_RASPBERRY_PI = platform.system() == "Linux" and platform.machine().startswith(("arm", "aarch"))
@@ -22,6 +20,7 @@ from door_controller import DoorController
 from ui_helper import UIHelper
 from api_service import create_api_service_from_config
 from access_logger import AccessLogger, AccessLogType
+from signalr_client import SignalRClient
 import config
 
 
@@ -75,7 +74,83 @@ class FaceRecognitionDoorSystem:
         self.last_api_call_time = 0
         self.api_throttle_interval = 0.5  # seconds between API calls
 
+        # Initialize SignalR client for model updates
+        if hasattr(config, 'ENABLE_MODEL_AUTO_UPDATE') and config.ENABLE_MODEL_AUTO_UPDATE:
+            self.signalr_client = SignalRClient()
+            self.signalr_client.start(model_update_callback=self.on_model_update)
+            print("[INFO] SignalR client started for model updates")
+        else:
+            self.signalr_client = None
+            print("[INFO] Model auto-update is disabled")
+
         print("[INFO] Face recognition system initialized")
+
+    def init_camera(self):
+        try:
+            if IS_RASPBERRY_PI:
+                try:
+                    # Try to use picamera2 on Raspberry Pi
+                    from picamera2 import Picamera2
+                    self.picam2 = Picamera2()
+                    camera_config = self.picam2.create_preview_configuration(
+                        main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)}
+                    )
+                    self.picam2.configure(camera_config)
+                    self.picam2.start()
+                    self.camera = None  # We'll use picam2 directly
+                    print(f"[INFO] PiCamera2 ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+                    return  # Successfully initialized picamera2
+                except ImportError as e:
+                    print(f"[WARNING] Could not import picamera2: {e}")
+                    print("[INFO] Falling back to OpenCV camera access")
+
+                # Try using libcamera-based gstreamer pipeline if picamera2 fails
+                try:
+                    gst_pipeline = (
+                        "libcamerasrc ! video/x-raw, width=640, height=480 ! "
+                        "videoconvert ! appsink"
+                    )
+                    self.camera = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
+                    if self.camera.isOpened():
+                        print("[INFO] Successfully opened camera with GStreamer pipeline")
+                        return
+                    else:
+                        print("[WARNING] Failed to open camera with GStreamer pipeline")
+                except Exception as e:
+                    print(f"[WARNING] GStreamer pipeline failed: {e}")
+
+            # Default fallback: regular OpenCV camera
+            self.camera = cv2.VideoCapture(0)
+            if self.camera.isOpened():
+                self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                print(f"[INFO] OpenCV camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
+            else:
+                print("[ERROR] Failed to open camera with any method")
+        except Exception as e:
+            print(f"[ERROR] Error initializing camera: {e}")
+            print("[INFO] Using dummy camera.")
+
+    def on_model_update(self, model_path):
+        """Callback khi model được cập nhật từ SignalR"""
+        try:
+            print(f"[INFO] Received model update notification: {model_path}")
+
+            # Reload model
+            if os.path.exists(model_path):
+                success = self.face_recognizer.load_employee_db(model_path)
+                if success:
+                    print(f"[INFO] Model successfully updated to: {model_path}")
+
+                    # Cập nhật MODEL_PATH trong config nếu cần
+                    # config.MODEL_PATH = model_path
+                else:
+                    print(f"[ERROR] Failed to load updated model from: {model_path}")
+            else:
+                print(f"[ERROR] Model file not found at: {model_path}")
+        except Exception as e:
+            print(f"[ERROR] Error handling model update: {e}")
 
     def api_worker(self):
         """Background worker thread to process API requests"""
@@ -149,53 +224,6 @@ class FaceRecognitionDoorSystem:
                 print(f"[ERROR] Error in API worker thread: {e}")
                 if self.api_request_queue.qsize() > 0:
                     self.api_request_queue.task_done()
-
-    def init_camera(self):
-        try:
-            if IS_RASPBERRY_PI:
-                try:
-                    # Try to use picamera2 on Raspberry Pi
-                    from picamera2 import Picamera2
-                    self.picam2 = Picamera2()
-                    camera_config = self.picam2.create_preview_configuration(
-                        main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)}
-                    )
-                    self.picam2.configure(camera_config)
-                    self.picam2.start()
-                    self.camera = None  # We'll use picam2 directly
-                    print(f"[INFO] PiCamera2 ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
-                    return  # Successfully initialized picamera2
-                except ImportError as e:
-                    print(f"[WARNING] Could not import picamera2: {e}")
-                    print("[INFO] Falling back to OpenCV camera access")
-
-                # Try using libcamera-based gstreamer pipeline if picamera2 fails
-                try:
-                    gst_pipeline = (
-                        "libcamerasrc ! video/x-raw, width=640, height=480 ! "
-                        "videoconvert ! appsink"
-                    )
-                    self.camera = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
-                    if self.camera.isOpened():
-                        print("[INFO] Successfully opened camera with GStreamer pipeline")
-                        return
-                    else:
-                        print("[WARNING] Failed to open camera with GStreamer pipeline")
-                except Exception as e:
-                    print(f"[WARNING] GStreamer pipeline failed: {e}")
-
-            # Default fallback: regular OpenCV camera
-            self.camera = cv2.VideoCapture(0)
-            if self.camera.isOpened():
-                self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                print(f"[INFO] OpenCV camera ready ({config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT})")
-            else:
-                print("[ERROR] Failed to open camera with any method")
-        except Exception as e:
-            print(f"[ERROR] Error initializing camera: {e}")
-            print("[INFO] Using dummy camera.")
 
     def get_employee_info_from_cache(self, employee_id):
         """Get employee information from cache"""
@@ -312,36 +340,14 @@ class FaceRecognitionDoorSystem:
             # Prepare a dummy frame if camera doesn't work
             dummy_frame = None
 
-            # Set up fullscreen window if SHOW_WINDOW is True
+            # Set up fullscreen window if SHOW_WINDOW = True
             if config.SHOW_WINDOW or not IS_RASPBERRY_PI:
-                # Get monitor information
-                try:
-                    monitors = get_monitors()
-                    if monitors:
-                        # Use primary monitor dimensions
-                        window_width, window_height = monitors[0].width, monitors[0].height
-                    else:
-                        # Fallback dimensions
-                        window_width, window_height = 1280, 720
-                except:
-                    # If screeninfo fails, use default dimensions
-                    window_width, window_height = 1280, 720
-
                 # Create a named window
                 cv2.namedWindow('Camera Face Recognition', cv2.WINDOW_NORMAL)
 
-                # Set window to be on top for kiosk-like display
-                if platform.system() == 'Windows':
-                    # For Windows
-                    hwnd = ctypes.windll.user32.FindWindowW(None, 'Camera Face Recognition')
-                    ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 3)
-
-                # Set window to fullscreen or specific size
-                # Uncomment one of these options:
-                # cv2.setWindowProperty('Camera Face Recognition', cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN) # True fullscreen
-                cv2.resizeWindow('Camera Face Recognition', window_width, window_height)  # Windowed fullscreen
-
-                print(f"[INFO] Display window set to {window_width}x{window_height}")
+                # Set window to windowed fullscreen
+                cv2.setWindowProperty('Camera Face Recognition', cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+                print(f"[INFO] Display window set to fullscreen")
 
             while True:
                 # Get frame from camera (or create dummy frame)
@@ -428,6 +434,14 @@ class FaceRecognitionDoorSystem:
             self.api_thread_pool.shutdown(wait=False)
         except:
             pass
+
+        # Stop SignalR client
+        try:
+            if hasattr(self, 'signalr_client') and self.signalr_client:
+                self.signalr_client.stop()
+                print("[INFO] SignalR client stopped")
+        except Exception as e:
+            print(f"[WARNING] Error stopping SignalR client: {e}")
 
         # Log system shutdown
         try:

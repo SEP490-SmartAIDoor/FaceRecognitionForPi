@@ -3,8 +3,23 @@
 Configuration settings for the face recognition door system
 """
 
+# Cấu hình thiết bị và công ty
+COMPANY_ID = "08dd5d2d-d065-4a62-82fd-22eb4090c26c"  # ID của công ty triển khai thiết bị này
+DEVICE_NAME = "Door-Main-Entrance"  # Tên của thiết bị này, có thể để trống
+
+# Cấu hình backend
+API_BASE_URL = "https://d31b-183-80-95-129.ngrok-free.app"  # Base URL for the backend API
+API_TIMEOUT = 10  # API request timeout in seconds
+ENABLE_API_VERIFICATION = True  # Whether to verify employee access with the API
+LOG_ACCESS_TO_API = True  # Whether to log access events to the API
+
+# Cấu hình SignalR
+SIGNALR_HUB_URL = "https://d31b-183-80-95-129.ngrok-free.app/hubs/modelupdate"  # URL của ModelUpdateHub
+ENABLE_MODEL_AUTO_UPDATE = True  # Tự động cập nhật model khi có model mới được triển khai
+
 # Đường dẫn đến file model đã train
 MODEL_PATH = "08dd4f05-be0e-4728-8211-6556cee1af82_model.pkl"
+MODELS_DIRECTORY = "models"  # Thư mục lưu trữ các file model
 
 # Danh sách ID được phép mở cửa
 AUTHORIZED_IDS = ["0fc203fa-d40b-47b7-8e7f-68ab67ec798d", "d6a583e1-4e2e-4e4f-8970-6ac697737346"]
@@ -25,9 +40,3 @@ MAX_STABLE_FRAMES = 10
 # Cấu hình nhận diện
 RECOGNITION_THRESHOLD = 0.7  # Ngưỡng tin cậy khi nhận diện
 SHOW_WINDOW = True
-
-# API Configuration
-API_BASE_URL = " https://8402-118-69-70-166.ngrok-free.app"  # Base URL for the backend API
-API_TIMEOUT = 10  # API request timeout in seconds
-ENABLE_API_VERIFICATION = True  # Whether to verify employee access with the API
-LOG_ACCESS_TO_API = True  # Whether to log access events to the API

@@ -55,13 +55,8 @@ class UIHelper:
         box_x = (width - self.box_width) // 2
         box_y = (height - self.box_height) // 2
 
-        # Create a dark semi-transparent overlay for better contrast
-        overlay = frame.copy()
-        cv2.rectangle(overlay, (0, 0), (width, height), self.bg_color, -1)
-
-        # Apply the overlay with transparency
-        alpha = 0.3  # Transparency factor
-        display_frame = cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
+        # Create a copy of the frame for our display
+        display_frame = frame.copy()
 
         # Update animation counter
         self.animation_counter = (self.animation_counter + 1) % 30
@@ -69,83 +64,24 @@ class UIHelper:
         if self.pulse_size >= 10 or self.pulse_size <= 0:
             self.pulse_direction *= -1
 
-        # Select box color based on detection status
-        if name is not None and confidence >= 0.7:
-            box_color = self.box_color_success
-            status_color = self.secondary_color
-        elif name is not None and confidence >= 0.5:
-            box_color = self.box_color_warning
-            status_color = self.warning_color
-        else:
-            box_color = self.box_color_default
-            status_color = self.accent_color
+        # Draw center detection box with simple white lines
+        box_color = (255, 255, 255)  # White box
 
-        # Draw animated detection box with rounded corners
-        # Main rectangle
+        # Simple rectangular box in the center
         cv2.rectangle(display_frame,
                       (box_x, box_y),
                       (box_x + self.box_width, box_y + self.box_height),
-                      box_color, self.line_thickness)
+                      box_color, 1)  # Thin line
 
-        # Corner indicators - animated pulse effect
-        corner_size = 20 + self.pulse_size
-        # Top-left corner
-        cv2.line(display_frame, (box_x, box_y), (box_x + corner_size, box_y), box_color, self.line_thickness + 1)
-        cv2.line(display_frame, (box_x, box_y), (box_x, box_y + corner_size), box_color, self.line_thickness + 1)
-        # Top-right corner
-        cv2.line(display_frame, (box_x + self.box_width, box_y), (box_x + self.box_width - corner_size, box_y),
-                 box_color, self.line_thickness + 1)
-        cv2.line(display_frame, (box_x + self.box_width, box_y), (box_x + self.box_width, box_y + corner_size),
-                 box_color, self.line_thickness + 1)
-        # Bottom-left corner
-        cv2.line(display_frame, (box_x, box_y + self.box_height), (box_x + corner_size, box_y + self.box_height),
-                 box_color, self.line_thickness + 1)
-        cv2.line(display_frame, (box_x, box_y + self.box_height), (box_x, box_y + self.box_height - corner_size),
-                 box_color, self.line_thickness + 1)
-        # Bottom-right corner
-        cv2.line(display_frame, (box_x + self.box_width, box_y + self.box_height),
-                 (box_x + self.box_width - corner_size, box_y + self.box_height), box_color, self.line_thickness + 1)
-        cv2.line(display_frame, (box_x + self.box_width, box_y + self.box_height),
-                 (box_x + self.box_width, box_y + self.box_height - corner_size), box_color, self.line_thickness + 1)
+        # Add scan line animation (moving horizontal line)
+        scan_position = (box_y + int(self.animation_counter * (self.box_height / 30))) % self.box_height
+        cv2.line(display_frame,
+                 (box_x, box_y + scan_position),
+                 (box_x + self.box_width, box_y + scan_position),
+                 (0, 255, 0), 1)  # Green scan line
 
-        # Draw header bar
-        header_height = 60
-        cv2.rectangle(display_frame, (0, 0), (width, header_height), (30, 33, 39), -1)  # Dark header background
-
-        # Draw title in header
-        title_text = "Facial Recognition Access Control"
-        title_size = cv2.getTextSize(title_text, self.font, 1.0, 2)[0]
-        cv2.putText(display_frame, title_text,
-                    ((width - title_size[0]) // 2, header_height // 2 + 10),
-                    self.font, 1.0, self.accent_color, 2)
-
-        # Draw door status indicator
+        # Door status is now simpler text at bottom
         door_status = "DOOR OPEN" if door_open else "DOOR CLOSED"
-        door_color = self.door_open_color if door_open else self.door_closed_color
-
-        # Draw status pill at top right
-        status_text_size = cv2.getTextSize(door_status, self.font, 0.7, 2)[0]
-        pill_padding = 10
-        pill_x = width - status_text_size[0] - pill_padding * 2 - 20
-        pill_y = 15
-        pill_width = status_text_size[0] + pill_padding * 2
-        pill_height = status_text_size[1] + pill_padding * 2
-
-        # Draw pill background
-        cv2.rectangle(display_frame,
-                      (pill_x, pill_y),
-                      (pill_x + pill_width, pill_y + pill_height),
-                      door_color, -1, cv2.LINE_AA)
-
-        # Draw status text
-        cv2.putText(display_frame, door_status,
-                    (pill_x + pill_padding, pill_y + pill_height - pill_padding),
-                    self.font, 0.7, (0, 0, 0), 2)
-
-        # Draw system time at top left
-        current_time = time.strftime("%H:%M:%S")
-        cv2.putText(display_frame, current_time, (20, header_height // 2 + 10),
-                    self.font, 0.7, self.text_color, 2)
 
         # Add to detection buffer for stability calculation
         if name is not None:
@@ -161,56 +97,69 @@ class UIHelper:
             center_text = f"{name}"
             center_text_size = cv2.getTextSize(center_text, self.font, 1.5, 3)[0]
 
-            # Create text background with rounded corners
-            text_bg_x = (width - center_text_size[0] - 40) // 2
-            text_bg_y = (height + self.box_height // 2) // 2 - 20
-            text_bg_width = center_text_size[0] + 40
-            text_bg_height = center_text_size[1] + 20
+            # Position for the text in center
+            center_x = (width - center_text_size[0]) // 2
+            center_y = (height + 100) // 2
 
-            # Semi-transparent background
-            text_bg = np.zeros((text_bg_height, text_bg_width, 3), dtype=np.uint8)
-            text_bg[:] = status_color
-
-            # Apply the text background to the frame with alpha blending
-            alpha_text = 0.7
-            roi = display_frame[text_bg_y:text_bg_y + text_bg_height, text_bg_x:text_bg_x + text_bg_width]
-            cv2.addWeighted(text_bg, alpha_text, roi, 1 - alpha_text, 0, roi)
-
-            # Draw text
+            # Draw white text with black outline for visibility
+            # Black outline
             cv2.putText(display_frame, center_text,
-                        (text_bg_x + 20, text_bg_y + center_text_size[1] + 10),
-                        self.font, 1.5, (255, 255, 255), 3)
+                        (center_x - 2, center_y), self.font, 1.5, (0, 0, 0), 4)
+            # White text
+            cv2.putText(display_frame, center_text,
+                        (center_x, center_y), self.font, 1.5, (255, 255, 255), 2)
 
             # Bottom display
-            bottom_text = f"Confidence: {conf_percent}%"
-            bottom_text_size = cv2.getTextSize(bottom_text, self.font, 0.8, 2)[0]
+            bottom_text = f"ID: {name} | MATCH: {conf_percent}%"
 
-            # Create info bar at bottom
-            cv2.rectangle(display_frame,
-                          (0, height - 50),
-                          (width, height),
-                          (30, 33, 39), -1)
-
+            # Draw at bottom of frame
             cv2.putText(display_frame, bottom_text,
-                        ((width - bottom_text_size[0]) // 2, height - 20),
-                        self.font, 0.8, status_color, 2)
+                        (30, height - 30), self.font, 0.7, (255, 255, 255), 2)
+
+            # Add status text indicating authentication
+            if conf_percent > 70:
+                auth_text = "AUTHENTICATED"
+                auth_color = (0, 255, 0)  # Green
+            else:
+                auth_text = "VERIFYING..."
+                auth_color = (0, 165, 255)  # Orange
+
+            cv2.putText(display_frame, auth_text,
+                        (30, 60), self.font, 0.7, auth_color, 2)
         else:
             # Display "No Face Detected" when no face is found
-            no_face_text = "Waiting for face..."
-            no_face_size = cv2.getTextSize(no_face_text, self.font, 1.0, 2)[0]
+            status_text = "SCANNING..."
 
-            # Create info bar at bottom
-            cv2.rectangle(display_frame,
-                          (0, height - 50),
-                          (width, height),
-                          (30, 33, 39), -1)
+            # Draw status at bottom of frame
+            cv2.putText(display_frame, status_text,
+                        (30, height - 30), self.font, 0.7, (255, 255, 255), 2)
 
-            cv2.putText(display_frame, no_face_text,
-                        ((width - no_face_size[0]) // 2, height - 20),
-                        self.font, 1.0, self.accent_color, 2)
+        # Draw camera frame with four angle corners like surveillance camera
+        border_color = (255, 255, 255)  # White border
+        border_thickness = 2
+        corner_length = 40
 
-        # Draw frame
-        cv2.rectangle(display_frame, (0, 0), (width - 1, height - 1), self.accent_color, 1)
+        # Draw outer frame
+        cv2.rectangle(display_frame, (0, 0), (width - 1, height - 1), (0, 0, 0), 3)
+        cv2.rectangle(display_frame, (2, 2), (width - 3, height - 3), (255, 255, 255), 1)
+
+        # Top-left corner
+        cv2.line(display_frame, (20, 20), (20 + corner_length, 20), border_color, border_thickness)
+        cv2.line(display_frame, (20, 20), (20, 20 + corner_length), border_color, border_thickness)
+
+        # Top-right corner
+        cv2.line(display_frame, (width - 20, 20), (width - 20 - corner_length, 20), border_color, border_thickness)
+        cv2.line(display_frame, (width - 20, 20), (width - 20, 20 + corner_length), border_color, border_thickness)
+
+        # Bottom-left corner
+        cv2.line(display_frame, (20, height - 20), (20 + corner_length, height - 20), border_color, border_thickness)
+        cv2.line(display_frame, (20, height - 20), (20, height - 20 - corner_length), border_color, border_thickness)
+
+        # Bottom-right corner
+        cv2.line(display_frame, (width - 20, height - 20), (width - 20 - corner_length, height - 20), border_color,
+                 border_thickness)
+        cv2.line(display_frame, (width - 20, height - 20), (width - 20, height - 20 - corner_length), border_color,
+                 border_thickness)
 
         # Return the processed frame and box position
         return display_frame, (box_x, box_y, self.box_width, self.box_height)
