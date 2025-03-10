@@ -127,33 +127,64 @@ class SignalRClient:
         except Exception as e:
             logger.error(f"Error registering device: {str(e)}")
 
-    def _on_model_deployment(self, company_id, model_id):
+    def _on_model_deployment(self, *args):
         """
         Xử lý khi nhận được sự kiện triển khai model
+
+        Note: Sử dụng *args để xử lý số lượng tham số khác nhau có thể nhận được từ hub
         """
-        logger.info(f"Received model deployment event for company: {company_id}, model: {model_id}")
-
-        # Kiểm tra xem sự kiện có phải cho company của thiết bị này không
-        if company_id != self.company_id:
-            logger.info(f"Ignoring model deployment for different company: {company_id}")
-            return
-
         try:
+            logger.info(f"Received model deployment event with args: {args}")
+
+            # Xử lý trường hợp khi args là tuple chứa list
+            if len(args) == 1 and isinstance(args[0], list) and len(args[0]) >= 2:
+                # Đây là trường hợp args = (['company_id', 'model_id'],)
+                company_id, model_id = args[0][0], args[0][1]
+            elif len(args) >= 2:
+                # Nếu hub gửi đủ 2 tham số (company_id, model_id)
+                company_id, model_id = args[0], args[1]
+            elif len(args) == 1:
+                # Các trường hợp khác khi chỉ có 1 tham số
+                if isinstance(args[0], str):
+                    # Thử parse nếu là JSON string
+                    try:
+                        data = json.loads(args[0])
+                        company_id = data.get('companyId') or self.company_id
+                        model_id = data.get('modelId')
+                    except json.JSONDecodeError:
+                        # Nếu không phải JSON, sử dụng giá trị mặc định
+                        company_id = self.company_id
+                        model_id = args[0]
+                elif isinstance(args[0], dict):
+                    company_id = args[0].get('companyId') or self.company_id
+                    model_id = args[0].get('modelId')
+                else:
+                    logger.error(f"Unexpected argument type: {type(args[0])}")
+                    return
+            else:
+                logger.error(f"Not enough arguments received for model deployment: {args}")
+                return
+
+            logger.info(f"Processed model deployment for company: {company_id}, model: {model_id}")
+
+            # Kiểm tra xem sự kiện có phải cho company của thiết bị này không
+            if company_id != self.company_id:
+                logger.info(f"Ignoring model deployment for different company: {company_id}")
+                return
+
+            # Nếu không có model_id, không thể tiếp tục
+            if not model_id:
+                logger.error("No model ID received, cannot proceed with deployment")
+                return
+
             # Gọi API để lấy thông tin chi tiết về model
             model_info = self._get_model_info(model_id)
             if not model_info:
                 logger.error(f"Could not retrieve model info for model ID: {model_id}")
                 return
 
-            # Lấy model_id từ thông tin model
-            if "data" in model_info and model_info["success"]:
-                model_data = model_info["data"]
-                logger.info(f"Retrieved model info: {model_data}")
-                # Tải và cập nhật model
-                self._download_and_update_model(model_id, company_id)
-            else:
-                logger.error(f"Invalid model info format or model info request failed")
-                return
+            # Tải và cập nhật model
+            self._download_and_update_model(model_id, company_id)
 
         except Exception as e:
             logger.error(f"Error processing model deployment event: {str(e)}")
@@ -199,15 +230,19 @@ class SignalRClient:
             logger.error(f"Error getting model info: {str(e)}")
             return None
 
-    def _download_and_update_model(self, model_id, company_id):
+    def _download_and_update_model(self, model_id, company_id=None):
         """
         Tải model từ đường dẫn và cập nhật vào hệ thống
 
         Args:
             model_id: ID của model
-            company_id: ID của công ty
+            company_id: ID của công ty (nếu không có sẽ sử dụng self.company_id)
         """
         try:
+            # Sử dụng company_id từ tham số hoặc từ instance
+            if company_id is None:
+                company_id = self.company_id
+
             # Tạo tên file model local dựa vào company_id
             model_filename = f"{company_id}_model.pkl"
 
