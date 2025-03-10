@@ -145,19 +145,15 @@ class SignalRClient:
                 logger.error(f"Could not retrieve model info for model ID: {model_id}")
                 return
 
-            # Lấy đường dẫn model từ thông tin model
-            if "data" in model_info and "modelPath" in model_info["data"]:
-                model_path = model_info["data"]["modelPath"]
-            elif "modelPath" in model_info:
-                model_path = model_info["modelPath"]
+            # Lấy model_id từ thông tin model
+            if "data" in model_info and model_info["success"]:
+                model_data = model_info["data"]
+                logger.info(f"Retrieved model info: {model_data}")
+                # Tải và cập nhật model
+                self._download_and_update_model(model_id, company_id)
             else:
-                logger.error("No model path in model info")
+                logger.error(f"Invalid model info format or model info request failed")
                 return
-
-            logger.info(f"Deploying model from: {model_path}")
-
-            # Tải và cập nhật model
-            self._download_and_update_model(model_id, model_path)
 
         except Exception as e:
             logger.error(f"Error processing model deployment event: {str(e)}")
@@ -174,7 +170,9 @@ class SignalRClient:
         """
         try:
             # Sử dụng API mới để lấy thông tin model
-            api_url = f"{config.API_BASE_URL}/api/model-files/paths/{model_id}"
+            api_url = f"{config.API_BASE_URL}/api/models/{model_id}/info"
+
+            logger.info(f"Getting model info from: {api_url}")
 
             # Gọi API
             response = requests.get(api_url, timeout=config.API_TIMEOUT)
@@ -187,6 +185,7 @@ class SignalRClient:
             else:
                 # Thử API cũ nếu API mới không hoạt động
                 api_url = f"{config.API_BASE_URL}/api/models/{model_id}"
+                logger.info(f"Trying fallback API: {api_url}")
                 response = requests.get(api_url, timeout=config.API_TIMEOUT)
 
                 if response.status_code == 200:
@@ -200,17 +199,17 @@ class SignalRClient:
             logger.error(f"Error getting model info: {str(e)}")
             return None
 
-    def _download_and_update_model(self, model_id, model_path):
+    def _download_and_update_model(self, model_id, company_id):
         """
         Tải model từ đường dẫn và cập nhật vào hệ thống
 
         Args:
             model_id: ID của model
-            model_path: Đường dẫn đến file model trên server
+            company_id: ID của công ty
         """
         try:
-            # Tạo tên file model local
-            model_filename = os.path.basename(model_path)
+            # Tạo tên file model local dựa vào company_id
+            model_filename = f"{company_id}_model.pkl"
 
             # Lưu vào thư mục gốc nếu MODELS_DIRECTORY chưa được cấu hình
             if not config.MODELS_DIRECTORY or config.MODELS_DIRECTORY == ".":
@@ -221,7 +220,7 @@ class SignalRClient:
             logger.info(f"Downloading model to: {local_model_path}")
 
             # Sử dụng API mới để tải model
-            model_url = f"{config.API_BASE_URL}/api/model-files/{model_id}"
+            model_url = f"{config.API_BASE_URL}/api/models/download/{model_id}"
 
             logger.info(f"Downloading model from URL: {model_url}")
 
@@ -236,7 +235,7 @@ class SignalRClient:
 
                 logger.info(f"Model downloaded successfully to: {local_model_path}")
 
-                # Cập nhật đường dẫn model trong cấu hình và tạo file trigger
+                # Cập nhật đường dẫn model trong cấu hình
                 self._update_config(local_model_path)
 
                 # Gọi callback nếu có
@@ -294,9 +293,7 @@ class SignalRClient:
             model_path: Đường dẫn đến file model mới
         """
         try:
-            # Cập nhật MODEL_PATH trong config.py (nếu cần)
-            # Note: Điều này sẽ không thay đổi file config.py thực tế
-            # nhưng có thể được sử dụng trong môi trường runtime
+            # Cập nhật MODEL_PATH trong config.py (runtime)
             config.MODEL_PATH = model_path
 
             # Tạo file trigger để thông báo cập nhật model
