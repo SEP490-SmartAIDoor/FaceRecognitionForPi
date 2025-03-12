@@ -9,13 +9,13 @@ DEVICE_NAME = "Door-Main-Entrance"  # Tên của thiết bị này, có thể đ
 GATE_ID = "b22f60f3-9c1b-4cfa-ba82-ff2e1dca3ba4"  # ID của cửa/gate trong hệ thống
 
 # Cấu hình backend
-API_BASE_URL = "https://5c62-183-80-95-129.ngrok-free.app"  # Base URL for the backend API
+API_BASE_URL = "https://3b4d-118-69-69-187.ngrok-free.app"  # Base URL for the backend API
 API_TIMEOUT = 10  # API request timeout in seconds
 ENABLE_API_VERIFICATION = True  # Whether to verify employee access with the API
 LOG_ACCESS_TO_API = True  # Whether to log access events to the API
 
 # Cấu hình SignalR
-SIGNALR_HUB_URL = "https://5c62-183-80-95-129.ngrok-free.app/hubs/modelupdate"  # URL của ModelUpdateHub
+SIGNALR_HUB_URL = "https://3b4d-118-69-69-187.ngrok-free.app/hubs/modelupdate"  # URL của ModelUpdateHub
 ENABLE_MODEL_AUTO_UPDATE = True  # Tự động cập nhật model khi có model mới được triển khai
 
 # Đường dẫn đến file model đã train
