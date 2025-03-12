@@ -114,6 +114,11 @@ class APIService:
         """
         try:
             url = f"{self.base_url}/api/employees/check-access"
+
+            print(f"[DEBUG] Sending request to {url}")
+            print(f"[DEBUG] Request headers: {self.headers}")
+            print(f"[DEBUG] Request data: {access_request}")
+
             response = requests.post(
                 url,
                 headers=self.headers,
@@ -123,6 +128,7 @@ class APIService:
 
             if response.status_code == 200:
                 data = response.json()
+                print(f"[DEBUG] data response: {data}")
 
                 if data.get('success', False):
                     # Parse the employee access response
