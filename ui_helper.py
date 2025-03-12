@@ -6,7 +6,10 @@ import numpy as np
 
 
 class UIHelper:
-    def __init__(self, max_frames=10):
+    def __init__(self, max_frames=10, camera_type="ENTRY"):
+        # Camera type (ENTRY or EXIT)
+        self.camera_type = camera_type.upper()
+
         # Size for the detection box
         self.box_width = 300
         self.box_height = 400
@@ -80,8 +83,26 @@ class UIHelper:
                  (box_x + self.box_width, box_y + scan_position),
                  (0, 255, 0), 1)  # Green scan line
 
-        # Door status is now simpler text at bottom
+        # Determine camera type text and colors
+        if self.camera_type == "ENTRY":
+            camera_type_text = "ENTRY CAMERA"
+            camera_type_color = (97, 175, 239)  # Blue
+        else:  # EXIT
+            camera_type_text = "EXIT CAMERA"
+            camera_type_color = (229, 192, 123)  # Yellow
+
+        # Display camera type at the top
+        cv2.putText(display_frame, camera_type_text,
+                    (width - 200, 30), self.font, 0.8, camera_type_color, 2)
+
+        # Door status with icon
         door_status = "DOOR OPEN" if door_open else "DOOR CLOSED"
+        door_color = self.door_open_color if door_open else self.door_closed_color
+
+        # Draw door status indicator (circle + text)
+        cv2.circle(display_frame, (20, 30), 10, door_color, -1)
+        cv2.putText(display_frame, door_status,
+                    (40, 35), self.font, 0.6, door_color, 2)
 
         # Add to detection buffer for stability calculation
         if name is not None:
@@ -118,7 +139,10 @@ class UIHelper:
 
             # Add status text indicating authentication
             if conf_percent > 70:
-                auth_text = "AUTHENTICATED"
+                if self.camera_type == "ENTRY":
+                    auth_text = "AUTHENTICATED - ENTRY"
+                else:
+                    auth_text = "AUTHENTICATED - EXIT"
                 auth_color = (0, 255, 0)  # Green
             else:
                 auth_text = "VERIFYING..."
@@ -127,8 +151,11 @@ class UIHelper:
             cv2.putText(display_frame, auth_text,
                         (30, 60), self.font, 0.7, auth_color, 2)
         else:
-            # Display "No Face Detected" when no face is found
-            status_text = "SCANNING..."
+            # Display "Scanning..." when no face is found
+            if self.camera_type == "ENTRY":
+                status_text = "SCANNING FOR ENTRY..."
+            else:
+                status_text = "SCANNING FOR EXIT..."
 
             # Draw status at bottom of frame
             cv2.putText(display_frame, status_text,

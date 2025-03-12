@@ -18,7 +18,7 @@ print(f"[INFO] Raspberry Pi detected: {IS_RASPBERRY_PI}")
 from face_recognizer import SimpleFaceRecognizer
 from door_controller import DoorController
 from ui_helper import UIHelper
-from api_service import create_api_service_from_config
+from api_service import create_api_service_from_config, APIResponse
 from access_logger import AccessLogger, AccessLogType
 from signalr_client import SignalRClient
 import config
@@ -26,10 +26,13 @@ import config
 
 class FaceRecognitionDoorSystem:
     def __init__(self):
-        # Initialize camera
-        print("[INFO] Initializing camera...")
-        self.camera = None
-        self.init_camera()
+        # Initialize cameras
+        print("[INFO] Initializing cameras...")
+        self.entry_camera = None
+        self.exit_camera = None
+        self.picam2_entry = None
+        self.picam2_exit = None
+        self.init_cameras()
 
         # Initialize face recognizer
         self.face_recognizer = SimpleFaceRecognizer(threshold=config.RECOGNITION_THRESHOLD)
@@ -54,9 +57,9 @@ class FaceRecognitionDoorSystem:
             pin_a2b=config.MOTOR_PIN_A2B
         )
 
-        # Initialize UI helper
-        self.ui_helper = UIHelper()
-        self.ui_helper.max_frames = config.MAX_STABLE_FRAMES
+        # Initialize UI helper for entry and exit cameras
+        self.entry_ui_helper = UIHelper(max_frames=config.MAX_STABLE_FRAMES, camera_type="ENTRY")
+        self.exit_ui_helper = UIHelper(max_frames=config.MAX_STABLE_FRAMES, camera_type="EXIT")
 
         # Initialize API service if enabled
         self.api_service = None
@@ -97,6 +100,86 @@ class FaceRecognitionDoorSystem:
             print("[INFO] Model auto-update is disabled")
 
         print("[INFO] Face recognition system initialized")
+
+    def init_cameras(self):
+        """Initialize entry and exit cameras"""
+        try:
+            if IS_RASPBERRY_PI:
+                try:
+                    # Try to use libcamera for Raspberry Pi
+                    from picamera2 import Picamera2
+                    # Initialize the first camera (entry)
+                    self.picam2_entry = Picamera2(0)  # Camera/Disp 1 for entry
+                    camera_config = self.picam2_entry.create_preview_configuration(
+                        main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)})
+                    self.picam2_entry.configure(camera_config)
+                    self.picam2_entry.start()
+                    print("[INFO] Entry camera initialized using libcamera")
+
+                    # Initialize the second camera (exit) if DUAL_CAMERA_MODE is enabled
+                    if hasattr(config, 'DUAL_CAMERA_MODE') and config.DUAL_CAMERA_MODE:
+                        try:
+                            self.picam2_exit = Picamera2(1)  # Camera/Disp 2 for exit
+                            camera_config = self.picam2_exit.create_preview_configuration(
+                                main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)})
+                            self.picam2_exit.configure(camera_config)
+                            self.picam2_exit.start()
+                            print("[INFO] Exit camera initialized using libcamera")
+                        except Exception as e:
+                            print(f"[WARNING] Could not initialize exit camera: {e}")
+                            self.picam2_exit = None
+                except Exception as e:
+                    print(f"[WARNING] Could not initialize picamera2, falling back to OpenCV: {e}")
+                    # Fall back to OpenCV
+                    self.entry_camera = cv2.VideoCapture(0)
+                    if self.entry_camera.isOpened():
+                        self.entry_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                        self.entry_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                        print("[INFO] Entry camera initialized using OpenCV")
+
+                    # Initialize exit camera if DUAL_CAMERA_MODE is enabled
+                    if hasattr(config, 'DUAL_CAMERA_MODE') and config.DUAL_CAMERA_MODE:
+                        try:
+                            self.exit_camera = cv2.VideoCapture(1)
+                            if self.exit_camera.isOpened():
+                                self.exit_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                                self.exit_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                                print("[INFO] Exit camera initialized using OpenCV")
+                            else:
+                                print("[WARNING] Exit camera could not be opened")
+                                self.exit_camera = None
+                        except Exception as e:
+                            print(f"[WARNING] Could not initialize exit camera: {e}")
+                            self.exit_camera = None
+            else:
+                # Regular OpenCV camera for non-Pi platforms
+                self.entry_camera = cv2.VideoCapture(0)
+                if self.entry_camera.isOpened():
+                    self.entry_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                    self.entry_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                    print("[INFO] Entry camera initialized using OpenCV")
+                else:
+                    print("[WARNING] Entry camera could not be opened")
+                    self.entry_camera = None
+
+                # Initialize exit camera if DUAL_CAMERA_MODE is enabled
+                if hasattr(config, 'DUAL_CAMERA_MODE') and config.DUAL_CAMERA_MODE:
+                    try:
+                        self.exit_camera = cv2.VideoCapture(1)
+                        if self.exit_camera.isOpened():
+                            self.exit_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+                            self.exit_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                            print("[INFO] Exit camera initialized using OpenCV")
+                        else:
+                            print("[WARNING] Exit camera could not be opened")
+                            self.exit_camera = None
+                    except Exception as e:
+                        print(f"[WARNING] Could not initialize exit camera: {e}")
+                        self.exit_camera = None
+        except Exception as e:
+            print(f"[ERROR] Failed to initialize cameras: {e}")
+            self.entry_camera = None
+            self.exit_camera = None
 
     def _load_latest_model(self):
         """
@@ -170,11 +253,12 @@ class FaceRecognitionDoorSystem:
                 if request is None:
                     break
 
-                employee_id = request
+                employee_id, access_type = request
 
                 # Check cache first
                 with self.api_lock:
-                    cache_entry = self.recognized_employee_info.get(employee_id)
+                    cache_key = f"{employee_id}_{access_type}"
+                    cache_entry = self.recognized_employee_info.get(cache_key)
                     # Return if we have a fresh cache entry (less than 30 seconds old)
                     if cache_entry and (time.time() - cache_entry.get('last_verified', 0)) < 30:
                         self.api_request_queue.task_done()
@@ -182,24 +266,33 @@ class FaceRecognitionDoorSystem:
 
                 # Make actual API call
                 try:
-                    print(f"[INFO] Making API call to verify employee ID: {employee_id}")
-                    response = self.api_service.fetch_employee_by_id(employee_id)
+                    print(f"[INFO] Making API call to verify employee ID: {employee_id} for {access_type}")
+
+                    # Create a request object for the API
+                    access_request = {
+                        "employeeId": employee_id,
+                        "gateId": config.GATE_ID,
+                        "accessType": access_type
+                    }
+
+                    # Call the check-access API endpoint
+                    response = self.api_service.check_employee_access(access_request)
 
                     if response.success and response.data:
-                        # Extract data from the response according to the new structure
-                        employee_name = response.data.employeeName
-
-                        # Get status from enum - assuming EmployeeStatus.Active = 1
-                        is_active = response.data.Status == 1
-                        status_str = "Active" if is_active else "Inactive"
+                        # Extract data from the response
+                        employee_name = response.data.get('employeeName', '')
+                        has_access = response.data.get('hasAccessPermission', False)
+                        status_str = "Authorized" if has_access else "Denied"
 
                         # Update cache
                         with self.api_lock:
-                            self.recognized_employee_info[employee_id] = {
+                            self.recognized_employee_info[cache_key] = {
                                 'employee_name': employee_name,
-                                'is_authorized': is_active,
+                                'is_authorized': has_access,
                                 'last_verified': time.time(),
-                                'api_message': f"API: {status_str}"
+                                'api_message': f"API: {status_str}",
+                                'access_denied_reason': response.data.get('accessDeniedReason',
+                                                                          '') if not has_access else ""
                             }
 
                         print(f"[INFO] API result: {status_str}, Name: {employee_name}")
@@ -209,11 +302,12 @@ class FaceRecognitionDoorSystem:
 
                         # Add to cache to prevent repeated failed calls
                         with self.api_lock:
-                            self.recognized_employee_info[employee_id] = {
+                            self.recognized_employee_info[cache_key] = {
                                 'employee_name': "",  # Don't display anything if verification fails
                                 'is_authorized': False,
                                 'last_verified': time.time(),
-                                'api_message': error_message
+                                'api_message': error_message,
+                                'access_denied_reason': error_message
                             }
                 except Exception as e:
                     error_msg = f"API Error: {str(e)}"
@@ -221,11 +315,12 @@ class FaceRecognitionDoorSystem:
 
                     # Add to cache to prevent repeated failed calls
                     with self.api_lock:
-                        self.recognized_employee_info[employee_id] = {
+                        self.recognized_employee_info[cache_key] = {
                             'employee_name': "",  # Don't display anything if verification fails
                             'is_authorized': False,
                             'last_verified': time.time(),
-                            'api_message': error_msg
+                            'api_message': error_msg,
+                            'access_denied_reason': error_msg
                         }
 
                 self.api_request_queue.task_done()
@@ -234,19 +329,21 @@ class FaceRecognitionDoorSystem:
                 if self.api_request_queue.qsize() > 0:
                     self.api_request_queue.task_done()
 
-    def get_employee_info_from_cache(self, employee_id):
+    def get_employee_info_from_cache(self, employee_id, access_type):
         """Get employee information from cache"""
         with self.api_lock:
-            if employee_id in self.recognized_employee_info:
-                info = self.recognized_employee_info[employee_id]
+            cache_key = f"{employee_id}_{access_type}"
+            if cache_key in self.recognized_employee_info:
+                info = self.recognized_employee_info[cache_key]
                 return (
                     info.get('is_authorized', False),
                     info.get('employee_name', ""),  # Return empty string if not found
-                    info.get('api_message', "From cache")
+                    info.get('api_message', "From cache"),
+                    info.get('access_denied_reason', "")
                 )
-            return False, "Verifying...", "Pending verification"  # Default values
+            return False, "Verifying...", "Pending verification", ""  # Default values
 
-    def request_employee_verification(self, employee_id):
+    def request_employee_verification(self, employee_id, access_type):
         """Queue an employee verification request for async processing"""
         current_time = time.time()
 
@@ -258,85 +355,224 @@ class FaceRecognitionDoorSystem:
 
         # Add to queue for processing
         try:
-            self.api_request_queue.put(employee_id)
+            self.api_request_queue.put((employee_id, access_type))
         except Exception as e:
             print(f"[ERROR] Error adding to API queue: {e}")
 
-    def process_frame(self, frame):
+    def process_entry_frame(self, frame):
+        """Process frame from entry camera"""
         # Create UI interface and get detection box position
-        processed_frame, (box_x, box_y, box_width, box_height) = self.ui_helper.draw_ui(
+        processed_frame, (box_x, box_y, box_width, box_height) = self.entry_ui_helper.draw_ui(
             frame,
             self.door_controller.is_door_open()
         )
 
         # Extract face region from frame
-        face_region = frame[box_y:box_y + box_height, box_x:box_x + box_width]
+        if frame is not None and box_y + box_height <= frame.shape[0] and box_x + box_width <= frame.shape[1]:
+            face_region = frame[box_y:box_y + box_height, box_x:box_x + box_width]
 
-        if face_region.size > 0:  # Ensure valid crop region
-            employee_id, confidence = self.face_recognizer.recognize(face_region)
+            if face_region.size > 0:  # Ensure valid crop region
+                employee_id, confidence = self.face_recognizer.recognize(face_region)
 
-            if employee_id is not None:
-                # Queue API verification - this is non-blocking
-                self.request_employee_verification(employee_id)
+                if employee_id is not None:
+                    # Queue API verification for ENTRY - this is non-blocking
+                    self.request_employee_verification(employee_id, "ENTRY")
 
-                # Get from cache (will be populated by async worker thread)
-                is_authorized, employee_name, api_message = self.get_employee_info_from_cache(employee_id)
+                    # Get from cache (will be populated by async worker thread)
+                    is_authorized, employee_name, api_message, access_denied_reason = self.get_employee_info_from_cache(
+                        employee_id, "ENTRY")
 
-                # Display name or verification status message
-                display_name = employee_name if employee_name else "Verifying..."
+                    # Display name or verification status message
+                    display_name = employee_name if employee_name else "Verifying..."
 
-                # Update UI with recognition results
-                processed_frame, _ = self.ui_helper.draw_ui(
-                    frame,
-                    self.door_controller.is_door_open(),
-                    name=display_name,
-                    confidence=confidence
-                )
+                    # Update UI with recognition results
+                    processed_frame, _ = self.entry_ui_helper.draw_ui(
+                        frame,
+                        self.door_controller.is_door_open(),
+                        name=display_name,
+                        confidence=confidence
+                    )
 
-                # Check if authorized and detection is stable
-                if is_authorized and self.ui_helper.is_stable_detection(employee_id):
-                    # Check conditions to open door
-                    current_time = time.time()
-                    last_open_time = self.door_controller.get_last_open_time()
+                    # Check if authorized and detection is stable
+                    if is_authorized and self.entry_ui_helper.is_stable_detection(employee_id):
+                        # Check conditions to open door
+                        current_time = time.time()
+                        last_open_time = self.door_controller.get_last_open_time()
 
-                    if not self.door_controller.is_door_open() and (
-                            current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
-                        self.door_controller.open_door()
-                        # Log successful access
+                        if not self.door_controller.is_door_open() and (
+                                current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
+                            self.door_controller.open_door()
+                            # Log successful access
+                            self.access_logger.log_access(
+                                employee_id=employee_id,
+                                employee_name=employee_name,
+                                log_type=AccessLogType.ENTRY,
+                                success=True,
+                                message=api_message,
+                                async_log=True  # Use async logging
+                            )
+                        elif self.door_controller.is_door_open() and (
+                                current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
+                            self.door_controller.close_door()
+                    elif self.entry_ui_helper.is_stable_detection(employee_id) and not is_authorized:
+                        # Show access denied reason if available
+                        if access_denied_reason:
+                            # Display access denied message and reason
+                            cv2.putText(processed_frame, "ACCESS DENIED",
+                                        (int(frame.shape[1] / 2) - 150, 30),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+                            cv2.putText(processed_frame, access_denied_reason,
+                                        (30, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                        else:
+                            # Display only access denied message
+                            cv2.putText(processed_frame, "ACCESS DENIED",
+                                        (int(frame.shape[1] / 2) - 150, 30),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+
+                        # Log denied access
                         self.access_logger.log_access(
                             employee_id=employee_id,
-                            employee_name=employee_name,
-                            log_type=AccessLogType.ENTRY,
-                            success=True,
-                            message=api_message,
+                            employee_name=employee_name if employee_name else f"Unknown {employee_id}",
+                            log_type=AccessLogType.DENIED,
+                            success=False,
+                            message=f"Entry denied: {access_denied_reason if access_denied_reason else api_message}",
                             async_log=True  # Use async logging
                         )
-                    elif self.door_controller.is_door_open() and (
-                            current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
-                        self.door_controller.close_door()
-                elif self.ui_helper.is_stable_detection(employee_id) and not is_authorized:
-                    # Log denied access
-                    self.access_logger.log_access(
-                        employee_id=employee_id,
-                        employee_name=employee_name if employee_name else f"Unknown {employee_id}",
-                        log_type=AccessLogType.DENIED,
-                        success=False,
-                        message=f"Access denied: {api_message}",
-                        async_log=True  # Use async logging
+                else:
+                    # Update UI when no recognition
+                    processed_frame, _ = self.entry_ui_helper.draw_ui(
+                        frame,
+                        self.door_controller.is_door_open(),
+                        name=None
                     )
-                    # Display access denied message
-                    cv2.putText(processed_frame, "ACCESS DENIED",
-                                (int(frame.shape[1] / 2) - 150, 30),
-                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-            else:
-                # Update UI when no recognition
-                processed_frame, _ = self.ui_helper.draw_ui(
-                    frame,
-                    self.door_controller.is_door_open(),
-                    name=None
-                )
 
         return processed_frame
+
+    def process_exit_frame(self, frame):
+        """Process frame from exit camera"""
+        if frame is None:
+            # Return a blank frame if the input is None
+            blank_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
+            return self.exit_ui_helper.draw_ui(blank_frame, self.door_controller.is_door_open())[0]
+
+        # Create UI interface and get detection box position
+        processed_frame, (box_x, box_y, box_width, box_height) = self.exit_ui_helper.draw_ui(
+            frame,
+            self.door_controller.is_door_open()
+        )
+
+        # Extract face region from frame
+        if box_y + box_height <= frame.shape[0] and box_x + box_width <= frame.shape[1]:
+            face_region = frame[box_y:box_y + box_height, box_x:box_x + box_width]
+
+            if face_region.size > 0:  # Ensure valid crop region
+                employee_id, confidence = self.face_recognizer.recognize(face_region)
+
+                if employee_id is not None:
+                    # Queue API verification for EXIT - this is non-blocking
+                    self.request_employee_verification(employee_id, "EXIT")
+
+                    # Get from cache (will be populated by async worker thread)
+                    is_authorized, employee_name, api_message, access_denied_reason = self.get_employee_info_from_cache(
+                        employee_id, "EXIT")
+
+                    # Display name or verification status message
+                    display_name = employee_name if employee_name else "Verifying..."
+
+                    # Update UI with recognition results
+                    processed_frame, _ = self.exit_ui_helper.draw_ui(
+                        frame,
+                        self.door_controller.is_door_open(),
+                        name=display_name,
+                        confidence=confidence
+                    )
+
+                    # Check if authorized and detection is stable
+                    if is_authorized and self.exit_ui_helper.is_stable_detection(employee_id):
+                        # Check conditions to open door
+                        current_time = time.time()
+                        last_open_time = self.door_controller.get_last_open_time()
+
+                        if not self.door_controller.is_door_open() and (
+                                current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
+                            self.door_controller.open_door()
+                            # Log successful exit
+                            self.access_logger.log_access(
+                                employee_id=employee_id,
+                                employee_name=employee_name,
+                                log_type=AccessLogType.EXIT,
+                                success=True,
+                                message=api_message,
+                                async_log=True  # Use async logging
+                            )
+                        elif self.door_controller.is_door_open() and (
+                                current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
+                            self.door_controller.close_door()
+                    elif self.exit_ui_helper.is_stable_detection(employee_id) and not is_authorized:
+                        # Show access denied reason if available
+                        if access_denied_reason:
+                            # Display access denied message and reason
+                            cv2.putText(processed_frame, "ACCESS DENIED",
+                                        (int(frame.shape[1] / 2) - 150, 30),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+                            cv2.putText(processed_frame, access_denied_reason,
+                                        (30, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                        else:
+                            # Display only access denied message
+                            cv2.putText(processed_frame, "ACCESS DENIED",
+                                        (int(frame.shape[1] / 2) - 150, 30),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+
+                        # Log denied access
+                        self.access_logger.log_access(
+                            employee_id=employee_id,
+                            employee_name=employee_name if employee_name else f"Unknown {employee_id}",
+                            log_type=AccessLogType.DENIED,
+                            success=False,
+                            message=f"Exit denied: {access_denied_reason if access_denied_reason else api_message}",
+                            async_log=True  # Use async logging
+                        )
+                else:
+                    # Update UI when no recognition
+                    processed_frame, _ = self.exit_ui_helper.draw_ui(
+                        frame,
+                        self.door_controller.is_door_open(),
+                        name=None
+                    )
+
+        return processed_frame
+
+    def get_camera_frame(self, camera_type):
+        """Get frame from specified camera type (entry or exit)"""
+        try:
+            if camera_type == 'entry':
+                if hasattr(self, 'picam2_entry') and self.picam2_entry is not None:
+                    # Get frame from picamera2 for entry
+                    frame = self.picam2_entry.capture_array()
+                    # Convert from BGR to RGB if needed
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    return frame
+                elif hasattr(self, 'entry_camera') and self.entry_camera is not None and self.entry_camera.isOpened():
+                    # Get frame from OpenCV camera for entry
+                    ret, frame = self.entry_camera.read()
+                    if ret:
+                        return frame
+            elif camera_type == 'exit':
+                if hasattr(self, 'picam2_exit') and self.picam2_exit is not None:
+                    # Get frame from picamera2 for exit
+                    frame = self.picam2_exit.capture_array()
+                    # Convert from BGR to RGB if needed
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    return frame
+                elif hasattr(self, 'exit_camera') and self.exit_camera is not None and self.exit_camera.isOpened():
+                    # Get frame from OpenCV camera for exit
+                    ret, frame = self.exit_camera.read()
+                    if ret:
+                        return frame
+            return None
+        except Exception as e:
+            print(f"[WARNING] Error getting {camera_type} camera frame: {e}")
+            return None
 
     def run(self):
         """Run the face recognition system"""
@@ -346,70 +582,81 @@ class FaceRecognitionDoorSystem:
             last_fps_check = time.time()
             frames_count = 0
 
-            # Prepare a dummy frame if camera doesn't work
-            dummy_frame = None
+            # Prepare dummy frames if cameras don't work
+            entry_dummy_frame = None
+            exit_dummy_frame = None
 
             # Set up fullscreen window if SHOW_WINDOW = True
             if config.SHOW_WINDOW or not IS_RASPBERRY_PI:
-                # Create a named window
-                cv2.namedWindow('Camera Face Recognition', cv2.WINDOW_NORMAL)
+                # Create named windows
+                cv2.namedWindow('Entry Camera', cv2.WINDOW_NORMAL)
+                if (hasattr(self, 'exit_camera') and self.exit_camera is not None) or \
+                        (hasattr(self, 'picam2_exit') and self.picam2_exit is not None):
+                    cv2.namedWindow('Exit Camera', cv2.WINDOW_NORMAL)
 
-                # Set window to windowed fullscreen
-                cv2.setWindowProperty('Camera Face Recognition', cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-                print(f"[INFO] Display window set to fullscreen")
+                # Set window size (can be adjusted as needed)
+                cv2.resizeWindow('Entry Camera', config.CAMERA_WIDTH, config.CAMERA_HEIGHT)
+                if (hasattr(self, 'exit_camera') and self.exit_camera is not None) or \
+                        (hasattr(self, 'picam2_exit') and self.picam2_exit is not None):
+                    cv2.resizeWindow('Exit Camera', config.CAMERA_WIDTH, config.CAMERA_HEIGHT)
+
+                print(f"[INFO] Display windows initialized")
 
             while True:
-                # Get frame from camera (or create dummy frame)
-                if hasattr(self, 'picam2'):
-                    frame = self.picam2.capture_array()
-                    # Convert from BGR to RGB if needed
-                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    ret = True
-                elif self.camera is not None and self.camera.isOpened():
-                    # Use OpenCV camera
-                    ret, frame = self.camera.read()
-                    if not ret:
-                        print("[WARNING] Cannot read frame from camera.")
-                        if dummy_frame is None:
-                            # Create dummy frame
-                            dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
-                            cv2.putText(dummy_frame, "Camera not working", (50, config.CAMERA_HEIGHT // 2),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-                        frame = dummy_frame
-                else:
-                    if dummy_frame is None:
+                # Get frame from entry camera (or create dummy frame)
+                entry_frame = self.get_camera_frame('entry')
+                if entry_frame is None:
+                    if entry_dummy_frame is None:
                         # Create dummy frame
-                        dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
-                        cv2.putText(dummy_frame, "Camera not working", (50, config.CAMERA_HEIGHT // 2),
+                        entry_dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
+                        cv2.putText(entry_dummy_frame, "Entry Camera not working", (50, config.CAMERA_HEIGHT // 2),
                                     cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-                    frame = dummy_frame
+                    entry_frame = entry_dummy_frame
 
-                # Process frame and display results
-                processed_frame = self.process_frame(frame)
+                # Process entry frame
+                processed_entry_frame = self.process_entry_frame(entry_frame)
+
+                # Get frame from exit camera if available
+                exit_frame = None
+                processed_exit_frame = None
+
+                if (hasattr(self, 'exit_camera') and self.exit_camera is not None) or \
+                        (hasattr(self, 'picam2_exit') and self.picam2_exit is not None):
+                    exit_frame = self.get_camera_frame('exit')
+                    if exit_frame is None:
+                        if exit_dummy_frame is None:
+                            # Create dummy frame
+                            exit_dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
+                            cv2.putText(exit_dummy_frame, "Exit Camera not working", (50, config.CAMERA_HEIGHT // 2),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+                        exit_frame = exit_dummy_frame
+
+                    # Process exit frame
+                    processed_exit_frame = self.process_exit_frame(exit_frame)
 
                 # Calculate FPS
                 frames_count += 1
                 if time.time() - last_fps_check >= 1.0:
                     fps = frames_count / (time.time() - last_fps_check)
-                    # Add FPS to frame
-                    cv2.putText(processed_frame, f"FPS: {fps:.2f}", (10, 70),
+                    # Add FPS to frames
+                    cv2.putText(processed_entry_frame, f"FPS: {fps:.2f}", (10, 70),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                    if processed_exit_frame is not None:
+                        cv2.putText(processed_exit_frame, f"FPS: {fps:.2f}", (10, 70),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
                     frames_count = 0
                     last_fps_check = time.time()
 
-                # Display frame if SHOW_WINDOW = True or not on Raspberry Pi
+                # Display frames if SHOW_WINDOW = True or not on Raspberry Pi
                 if config.SHOW_WINDOW or not IS_RASPBERRY_PI:
-                    cv2.imshow('Camera Face Recognition', processed_frame)
+                    cv2.imshow('Entry Camera', processed_entry_frame)
+                    if processed_exit_frame is not None:
+                        cv2.imshow('Exit Camera', processed_exit_frame)
 
                     # Exit on 'q' key press or ESC
                     key = cv2.waitKey(1) & 0xFF
                     if key == ord('q') or key == 27:  # q or ESC
                         break
-                    # Toggle fullscreen on F11
-                    elif key == ord('f'):
-                        current_prop = cv2.getWindowProperty('Camera Face Recognition', cv2.WND_PROP_FULLSCREEN)
-                        cv2.setWindowProperty('Camera Face Recognition', cv2.WND_PROP_FULLSCREEN,
-                                              1.0 - current_prop)  # Toggle between 0 and 1
                 else:
                     # Log for Raspberry Pi when not showing window
                     frame_counter += 1
@@ -425,84 +672,3 @@ class FaceRecognitionDoorSystem:
             print(f"[ERROR] Unexpected error: {e}")
         finally:
             self.cleanup()
-
-    def cleanup(self):
-        """Clean up resources when finished"""
-        # Release camera
-        if self.camera is not None and self.camera.isOpened():
-            self.camera.release()
-
-        cv2.destroyAllWindows()
-
-        # Clean up GPIO resources
-        self.door_controller.cleanup()
-
-        # Stop API worker thread
-        try:
-            self.api_request_queue.put(None)  # Signal to stop
-            self.api_thread_pool.shutdown(wait=False)
-        except:
-            pass
-
-        # Stop SignalR client
-        try:
-            if hasattr(self, 'signalr_client') and self.signalr_client:
-                self.signalr_client.stop()
-                print("[INFO] SignalR client stopped")
-        except Exception as e:
-            print(f"[WARNING] Error stopping SignalR client: {e}")
-
-        # Log system shutdown
-        try:
-            if hasattr(self, 'access_logger'):
-                self.access_logger.log_access(
-                    employee_id="SYSTEM",
-                    employee_name="System Shutdown",
-                    log_type=AccessLogType.EXIT,
-                    success=True,
-                    message="System stopped normally",
-                    async_log=False  # Ensure log is written before exit
-                )
-        except Exception as e:
-            print(f"[WARNING] Could not write shutdown log: {e}")
-
-        print("[INFO] System stopped and resources cleaned up")
-
-
-if __name__ == "__main__":
-    # Initialize and run the system
-    try:
-        door_system = FaceRecognitionDoorSystem()
-
-        # Log system startup
-        try:
-            if hasattr(door_system, 'access_logger'):
-                door_system.access_logger.log_access(
-                    employee_id="SYSTEM",
-                    employee_name="System Startup",
-                    log_type=AccessLogType.ENTRY,
-                    success=True,
-                    message=f"System started on {platform.system()} {platform.machine()}",
-                    async_log=False
-                )
-        except Exception as e:
-            print(f"[WARNING] Could not write startup log: {e}")
-
-        # Run the system
-        door_system.run()
-    except Exception as e:
-        print(f"[ERROR] Error starting system: {e}")
-
-        # Log error if possible
-        try:
-            logger = AccessLogger()
-            logger.log_access(
-                employee_id="SYSTEM",
-                employee_name="System Error",
-                log_type=AccessLogType.ERROR,
-                success=False,
-                message=f"Startup error: {str(e)}",
-                async_log=False
-            )
-        except Exception as log_error:
-            print(f"[ERROR] Could not log error: {log_error}")

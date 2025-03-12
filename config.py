@@ -6,6 +6,7 @@ Configuration settings for the face recognition door system
 # Cấu hình thiết bị và công ty
 COMPANY_ID = "08dd5d2d-d065-4a62-82fd-22eb4090c26c"  # ID của công ty triển khai thiết bị này
 DEVICE_NAME = "Door-Main-Entrance"  # Tên của thiết bị này, có thể để trống
+GATE_ID = "b22f60f3-9c1b-4cfa-ba82-ff2e1dca3ba4"  # ID của cửa/gate trong hệ thống
 
 # Cấu hình backend
 API_BASE_URL = "https://5c62-183-80-95-129.ngrok-free.app"  # Base URL for the backend API
@@ -40,3 +41,6 @@ MAX_STABLE_FRAMES = 10
 # Cấu hình nhận diện
 RECOGNITION_THRESHOLD = 0.7  # Ngưỡng tin cậy khi nhận diện
 SHOW_WINDOW = True
+
+# Hiển thị cả cửa vào và cửa ra
+DUAL_CAMERA_MODE = True  # Bật chế độ 2 camera (vào/ra)

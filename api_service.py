@@ -102,6 +102,47 @@ class APIService:
         except Exception as e:
             return APIResponse(False, None, f"Error: {str(e)}")
 
+    def check_employee_access(self, access_request) -> APIResponse:
+        """
+        Check employee access permissions through the API
+
+        Args:
+            access_request: Dictionary with employeeId, gateId, and accessType
+
+        Returns:
+            APIResponse with access check results
+        """
+        try:
+            url = f"{self.base_url}/api/employees/check-access"
+            response = requests.post(
+                url,
+                headers=self.headers,
+                json=access_request,
+                timeout=self.timeout
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+
+                if data.get('success', False):
+                    # Parse the employee access response
+                    access_data = data.get('data', {})
+                    if access_data:
+                        return APIResponse(True, access_data, "Success")
+                    else:
+                        return APIResponse(False, None, "No access data in response")
+                else:
+                    return APIResponse(False, None, data.get('message', 'Access denied'))
+            else:
+                return APIResponse(False, None, f"HTTP Error: {response.status_code}")
+
+        except requests.exceptions.Timeout:
+            return APIResponse(False, None, "API request timed out")
+        except requests.exceptions.ConnectionError:
+            return APIResponse(False, None, "Connection error, check API server")
+        except Exception as e:
+            return APIResponse(False, None, f"Error: {str(e)}")
+
     def log_access(self, access_data) -> APIResponse:
         """
         Send access log to API
