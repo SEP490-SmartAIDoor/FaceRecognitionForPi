@@ -21,7 +21,6 @@ from access_logger import AccessLogger, AccessLogType
 from signalr_client import SignalRClient
 import config
 
-
 class FaceRecognitionDoorSystem:
     def __init__(self):
         # Initialize cameras

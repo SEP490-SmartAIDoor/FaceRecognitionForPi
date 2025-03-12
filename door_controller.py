@@ -1,6 +1,12 @@
 # door_controller.py
 import time
 import threading
+import os
+import sys
+
+# Kiểm tra nếu chạy trong môi trường giả lập
+# Đặt giá trị này thành True để chỉ sử dụng giả lập, kể cả trên Raspberry Pi
+SIMULATION_MODE = os.environ.get('DOOR_SIMULATION', 'false').lower() == 'true'
 
 
 # Tạo lớp mô phỏng GPIO
@@ -12,28 +18,38 @@ class DummyGPIO:
 
     @staticmethod
     def setmode(*args, **kwargs):
-        pass
+        print("[SIM] GPIO setmode called")
 
     @staticmethod
     def setup(*args, **kwargs):
-        pass
+        print(f"[SIM] GPIO setup called: {args}, {kwargs}")
 
     @staticmethod
-    def output(*args, **kwargs):
-        pass
+    def output(pin, value):
+        state = "HIGH" if value == DummyGPIO.HIGH else "LOW"
+        print(f"[SIM] GPIO output: pin {pin} set to {state}")
 
     @staticmethod
     def cleanup(*args, **kwargs):
-        pass
+        print("[SIM] GPIO cleanup called")
 
 
-# Cố gắng import GPIO thực, nếu không được thì dùng phiên bản mô phỏng
-try:
-    import RPi.GPIO as GPIO
+# Cố gắng import GPIO thực chỉ nếu không ở chế độ giả lập
+if not SIMULATION_MODE:
+    try:
+        import RPi.GPIO as GPIO
 
-    print("[INFO] Using real GPIO")
-except Exception as e:
-    print(f"[WARNING] Could not import GPIO, using dummy implementation: {e}")
+        print("[INFO] Using real GPIO")
+    except ImportError as e:
+        print(f"[WARNING] Could not import GPIO, using dummy implementation: {e}")
+        GPIO = DummyGPIO()
+        SIMULATION_MODE = True
+    except Exception as e:
+        print(f"[WARNING] Unexpected error importing GPIO: {e}")
+        GPIO = DummyGPIO()
+        SIMULATION_MODE = True
+else:
+    print("[INFO] Running in simulation mode (forced by environment)")
     GPIO = DummyGPIO()
 
 
@@ -44,44 +60,62 @@ class DoorController:
         self.door_open = False
         self.last_open_time = 0
         self.lock = threading.Lock()
+        self.simulation_mode = SIMULATION_MODE
 
-        try:
-            # Cài đặt GPIO
-            GPIO.setmode(GPIO.BCM)
-            GPIO.setup(self.pin_a1a, GPIO.OUT)
-            GPIO.setup(self.pin_a2b, GPIO.OUT)
-            # Đặt trạng thái ban đầu - cửa đóng
-            GPIO.output(self.pin_a1a, GPIO.LOW)
-            GPIO.output(self.pin_a2b, GPIO.LOW)
-            print("[INFO] Door controller initialized")
-        except Exception as e:
-            print(f"[WARNING] Door controller working in simulation mode: {e}")
+        if not self.simulation_mode:
+            try:
+                # Cài đặt GPIO
+                GPIO.setmode(GPIO.BCM)
+                GPIO.setup(self.pin_a1a, GPIO.OUT)
+                GPIO.setup(self.pin_a2b, GPIO.OUT)
+                # Đặt trạng thái ban đầu - cửa đóng
+                GPIO.output(self.pin_a1a, GPIO.LOW)
+                GPIO.output(self.pin_a2b, GPIO.LOW)
+                print("[INFO] Door controller initialized with real GPIO")
+            except Exception as e:
+                print(f"[WARNING] Error initializing GPIO, switching to simulation mode: {e}")
+                self.simulation_mode = True
+        else:
+            print("[INFO] Door controller initialized in simulation mode")
 
     def open_door(self):
         with self.lock:
-            try:
-                # Mô phỏng mở cửa
-                print("[INFO] Opening door...")
-                GPIO.output(self.pin_a1a, GPIO.HIGH)
-                GPIO.output(self.pin_a2b, GPIO.LOW)
-                self.door_open = True
-                self.last_open_time = time.time()
-            except Exception as e:
-                print(f"[WARNING] Simulated door opening: {e}")
-                self.door_open = True
-                self.last_open_time = time.time()
+            # Record the state change regardless of GPIO success
+            self.door_open = True
+            self.last_open_time = time.time()
+
+            if not self.simulation_mode:
+                try:
+                    # Mở cửa bằng GPIO
+                    print("[INFO] Opening door using GPIO...")
+                    GPIO.output(self.pin_a1a, GPIO.HIGH)
+                    GPIO.output(self.pin_a2b, GPIO.LOW)
+                except Exception as e:
+                    print(f"[WARNING] Error controlling GPIO when opening door: {e}")
+                    # Switch to simulation if GPIO fails
+                    self.simulation_mode = True
+            else:
+                # Mô phỏng mở cửa trong chế độ giả lập
+                print("[SIM] Opening door (simulated)...")
 
     def close_door(self):
         with self.lock:
-            try:
-                # Mô phỏng đóng cửa
-                print("[INFO] Closing door...")
-                GPIO.output(self.pin_a1a, GPIO.LOW)
-                GPIO.output(self.pin_a2b, GPIO.LOW)
-                self.door_open = False
-            except Exception as e:
-                print(f"[WARNING] Simulated door closing: {e}")
-                self.door_open = False
+            # Record the state change regardless of GPIO success
+            self.door_open = False
+
+            if not self.simulation_mode:
+                try:
+                    # Đóng cửa bằng GPIO
+                    print("[INFO] Closing door using GPIO...")
+                    GPIO.output(self.pin_a1a, GPIO.LOW)
+                    GPIO.output(self.pin_a2b, GPIO.LOW)
+                except Exception as e:
+                    print(f"[WARNING] Error controlling GPIO when closing door: {e}")
+                    # Switch to simulation if GPIO fails
+                    self.simulation_mode = True
+            else:
+                # Mô phỏng đóng cửa trong chế độ giả lập
+                print("[SIM] Closing door (simulated)...")
 
     def is_door_open(self):
         return self.door_open
@@ -90,7 +124,11 @@ class DoorController:
         return self.last_open_time
 
     def cleanup(self):
-        try:
-            GPIO.cleanup()
-        except Exception as e:
-            print(f"[WARNING] Simulated GPIO cleanup: {e}")
+        if not self.simulation_mode:
+            try:
+                GPIO.cleanup()
+                print("[INFO] GPIO resources cleaned up")
+            except Exception as e:
+                print(f"[WARNING] Error cleaning up GPIO: {e}")
+        else:
+            print("[SIM] GPIO cleanup (simulated)")
