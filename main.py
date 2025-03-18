@@ -670,6 +670,49 @@ class FaceRecognitionDoorSystem:
         finally:
             self.cleanup()
 
+    def cleanup(self):
+        """Clean up resources when finished"""
+        # Release camera
+        if self.entry_camera is not None and self.entry_camera.isOpened():
+            self.entry_camera.release()
+
+        cv2.destroyAllWindows()
+
+        # Clean up GPIO resources
+        self.door_controller.cleanup()
+
+        # Stop API worker thread
+        try:
+            self.api_request_queue.put(None)  # Signal to stop
+            self.api_thread_pool.shutdown(wait=False)
+        except:
+            pass
+
+        # Stop SignalR client
+        try:
+            if hasattr(self, 'signalr_client') and self.signalr_client:
+                self.signalr_client.stop()
+                print("[INFO] SignalR client stopped")
+        except Exception as e:
+            print(f"[WARNING] Error stopping SignalR client: {e}")
+
+        # Log system shutdown
+        try:
+            if hasattr(self, 'access_logger'):
+                self.access_logger.log_access(
+                    employee_id="SYSTEM",
+                    employee_name="System Shutdown",
+                    log_type=AccessLogType.EXIT,
+                    success=True,
+                    message="System stopped normally",
+                    async_log=False  # Ensure log is written before exit
+                )
+        except Exception as e:
+            print(f"[WARNING] Could not write shutdown log: {e}")
+
+        print("[INFO] System stopped and resources cleaned up")
+
+
 if __name__ == "__main__":
     # Initialize and run the system
     try:
