@@ -30,12 +30,12 @@ MOTOR_PIN_A1A = 14
 MOTOR_PIN_A2B = 15
 
 # Door operation settings
-DOOR_OPEN_DURATION = 5.0  # Time to keep door open (seconds)
-MIN_OPEN_INTERVAL = 2.0   # Minimum time between door open operations
+DOOR_OPEN_DURATION = 10.0  # Time to keep door open (seconds)
+MIN_OPEN_INTERVAL = 5.0   # Minimum time between door open operations
 
 # Cấu hình camera
-CAMERA_WIDTH = 640
-CAMERA_HEIGHT = 480
+CAMERA_WIDTH = 480
+CAMERA_HEIGHT = 320
 MAX_STABLE_FRAMES = 10
 
 # Cấu hình nhận diện

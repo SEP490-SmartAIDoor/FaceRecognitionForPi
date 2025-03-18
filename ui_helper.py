@@ -50,8 +50,18 @@ class UIHelper:
         self.pulse_size = 0
         self.pulse_direction = 1
 
-    def draw_ui(self, frame, door_open=False, name=None, confidence=0):
-        """Draw UI elements on the frame"""
+    def draw_ui(self, frame, door_open=False, name=None, confidence=0, access_status=None, status_message=None):
+        """
+        Draw UI elements on the frame
+
+        Args:
+            frame: The camera frame to draw on
+            door_open: Boolean indicating if door is open
+            name: Employee name if detected
+            confidence: Confidence score (0-1)
+            access_status: Status string ("AUTHORIZED", "DENIED", "VERIFYING")
+            status_message: Message from API about access status
+        """
         height, width = frame.shape[:2]
 
         # Calculate box position (centered)
@@ -110,46 +120,70 @@ class UIHelper:
         else:
             self.detection_buffer.append(None)
 
-        # Draw name in center and bottom when face is detected
+        # Handle access status display
+        if access_status:
+            if access_status == "AUTHORIZED":
+                status_color = (0, 255, 0)  # Green
+                if self.camera_type == "ENTRY":
+                    auth_text = "ACCESS GRANTED - ENTRY"
+                else:
+                    auth_text = "ACCESS GRANTED - EXIT"
+            elif access_status == "DENIED":
+                status_color = (0, 0, 255)  # Red
+                auth_text = "ACCESS DENIED"
+            else:  # VERIFYING or other
+                status_color = (0, 165, 255)  # Orange
+                auth_text = "VERIFYING ACCESS..."
+
+            # Display access status at top center
+            cv2.putText(display_frame, auth_text,
+                        (int(width / 2) - 150, 30),
+                        self.font, 0.8, status_color, 2)
+
+            # Display status message if available (under the access status)
+            if status_message and status_message.strip():
+                # Replace non-ASCII characters with their closest ASCII equivalent
+                # This helps with displaying Vietnamese text that might not render correctly
+                clean_message = ''.join(c if ord(c) < 128 else '_' for c in status_message)
+
+                # Split long messages to fit on screen
+                if len(clean_message) > 40:
+                    # Basic word splitting for long messages
+                    words = clean_message.split()
+                    first_line = []
+                    second_line = []
+
+                    char_count = 0
+                    for word in words:
+                        if char_count + len(word) < 40:
+                            first_line.append(word)
+                            char_count += len(word) + 1
+                        else:
+                            second_line.append(word)
+
+                    # Display first line
+                    cv2.putText(display_frame, ' '.join(first_line),
+                                (30, 60), self.font, 0.6, status_color, 2)
+
+                    # Display second line if needed
+                    if second_line:
+                        cv2.putText(display_frame, ' '.join(second_line),
+                                    (30, 90), self.font, 0.6, status_color, 2)
+                else:
+                    # Display single line message
+                    cv2.putText(display_frame, clean_message,
+                                (30, 60), self.font, 0.6, status_color, 2)
+
+        # Display name at bottom when face is detected
         if name is not None:
             conf_percent = int(confidence * 100)
 
-            # Center display - large name
-            center_text = f"{name}"
-            center_text_size = cv2.getTextSize(center_text, self.font, 1.5, 3)[0]
-
-            # Position for the text in center
-            center_x = (width - center_text_size[0]) // 2
-            center_y = (height + 100) // 2
-
-            # Draw white text with black outline for visibility
-            # Black outline
-            cv2.putText(display_frame, center_text,
-                        (center_x - 2, center_y), self.font, 1.5, (0, 0, 0), 4)
-            # White text
-            cv2.putText(display_frame, center_text,
-                        (center_x, center_y), self.font, 1.5, (255, 255, 255), 2)
-
             # Bottom display
-            bottom_text = f"ID: {name} | MATCH: {conf_percent}%"
+            bottom_text = f"Employee: {name} | Match: {conf_percent}%"
 
             # Draw at bottom of frame
             cv2.putText(display_frame, bottom_text,
                         (30, height - 30), self.font, 0.7, (255, 255, 255), 2)
-
-            # Add status text indicating authentication
-            if conf_percent > 70:
-                if self.camera_type == "ENTRY":
-                    auth_text = "AUTHENTICATED - ENTRY"
-                else:
-                    auth_text = "AUTHENTICATED - EXIT"
-                auth_color = (0, 255, 0)  # Green
-            else:
-                auth_text = "VERIFYING..."
-                auth_color = (0, 165, 255)  # Orange
-
-            cv2.putText(display_frame, auth_text,
-                        (30, 60), self.font, 0.7, auth_color, 2)
         else:
             # Display "Scanning..." when no face is found
             if self.camera_type == "ENTRY":
