@@ -1,4 +1,4 @@
-# door_controller.py - Updated for Raspberry Pi OS Bookworm
+# door_controller.py - Updated for Precise Motor Control
 import time
 import threading
 import os
@@ -55,6 +55,7 @@ if not SIMULATION_MODE:
             def __init__(self):
                 self.chip = lgpio.gpiochip_open(0)  # Mở gpiochip0
                 self.initialized_pins = set()
+                self.motor_timer = None
 
             def setmode(self, mode):
                 # lgpio không sử dụng setmode, không làm gì
@@ -68,7 +69,29 @@ if not SIMULATION_MODE:
             def output(self, pin, value):
                 lgpio.gpio_write(self.chip, pin, value)
 
+            def motor_stop_timer(self, a1a_pin, a2b_pin):
+                """Dừng motor sau một khoảng thời gian"""
+                self.output(a1a_pin, self.LOW)
+                self.output(a2b_pin, self.LOW)
+
+            def controlled_motor_output(self, a1a_pin, a2b_pin, duration=None):
+                """
+                Điều khiển motor với khả năng dừng sau một khoảng thời gian
+                """
+                # Hủy bỏ timer cũ nếu tồn tại
+                if self.motor_timer:
+                    self.motor_timer.cancel()
+
+                # Nếu có duration, tạo timer để dừng motor
+                if duration is not None:
+                    self.motor_timer = threading.Timer(duration, self.motor_stop_timer, args=(a1a_pin, a2b_pin))
+                    self.motor_timer.start()
+
             def cleanup(self):
+                # Hủy timer nếu còn tồn tại
+                if self.motor_timer:
+                    self.motor_timer.cancel()
+
                 for pin in self.initialized_pins:
                     try:
                         lgpio.gpio_free(self.chip, pin)
@@ -98,6 +121,7 @@ if not SIMULATION_MODE:
                 def __init__(self):
                     self.chip = gpiod.Chip('gpiochip0')
                     self.lines = {}
+                    self.motor_timer = None
 
                 def setmode(self, mode):
                     # gpiod không sử dụng setmode, không làm gì
@@ -115,7 +139,29 @@ if not SIMULATION_MODE:
                     if pin in self.lines:
                         self.lines[pin].set_value(value)
 
+                def motor_stop_timer(self, a1a_pin, a2b_pin):
+                    """Dừng motor sau một khoảng thời gian"""
+                    self.output(a1a_pin, self.LOW)
+                    self.output(a2b_pin, self.LOW)
+
+                def controlled_motor_output(self, a1a_pin, a2b_pin, duration=None):
+                    """
+                    Điều khiển motor với khả năng dừng sau một khoảng thời gian
+                    """
+                    # Hủy bỏ timer cũ nếu tồn tại
+                    if self.motor_timer:
+                        self.motor_timer.cancel()
+
+                    # Nếu có duration, tạo timer để dừng motor
+                    if duration is not None:
+                        self.motor_timer = threading.Timer(duration, self.motor_stop_timer, args=(a1a_pin, a2b_pin))
+                        self.motor_timer.start()
+
                 def cleanup(self):
+                    # Hủy timer nếu còn tồn tại
+                    if self.motor_timer:
+                        self.motor_timer.cancel()
+
                     for line in self.lines.values():
                         line.release()
                     self.chip.close()
@@ -130,6 +176,41 @@ if not SIMULATION_MODE:
 
                 GPIO_MODE = "RPI_GPIO"
                 print("[INFO] Using RPi.GPIO library")
+
+
+                # Mở rộng GPIO để hỗ trợ điều khiển motor chính xác
+                class RPiGPIOWrapper(type(GPIO)):
+                    def __init__(self):
+                        self.motor_timer = None
+
+                    def motor_stop_timer(self, a1a_pin, a2b_pin):
+                        """Dừng motor sau một khoảng thời gian"""
+                        self.output(a1a_pin, GPIO.LOW)
+                        self.output(a2b_pin, GPIO.LOW)
+
+                    def controlled_motor_output(self, a1a_pin, a2b_pin, duration=None):
+                        """
+                        Điều khiển motor với khả năng dừng sau một khoảng thời gian
+                        """
+                        # Hủy bỏ timer cũ nếu tồn tại
+                        if self.motor_timer:
+                            self.motor_timer.cancel()
+
+                        # Nếu có duration, tạo timer để dừng motor
+                        if duration is not None:
+                            self.motor_timer = threading.Timer(duration, self.motor_stop_timer, args=(a1a_pin, a2b_pin))
+                            self.motor_timer.start()
+
+                    def cleanup(self):
+                        # Hủy timer nếu còn tồn tại
+                        if hasattr(self, 'motor_timer') and self.motor_timer:
+                            self.motor_timer.cancel()
+                        super().cleanup()
+
+
+                # Thay thế GPIO bằng wrapper của nó
+                GPIO = RPiGPIOWrapper()
+
             except ImportError as e:
                 print(f"[WARNING] Could not import any GPIO library, using dummy implementation: {e}")
                 GPIO = DummyGPIO()
@@ -152,7 +233,7 @@ else:
 
 
 class DoorController:
-    def __init__(self, pin_a1a, pin_a2b):
+    def __init__(self, pin_a1a, pin_a2b, open_duration=10.0):
         self.pin_a1a = pin_a1a
         self.pin_a2b = pin_a2b
         self.door_open = False
@@ -160,6 +241,7 @@ class DoorController:
         self.lock = threading.Lock()
         self.simulation_mode = SIMULATION_MODE
         self.gpio_mode = GPIO_MODE
+        self.open_duration = open_duration  # Thời gian mở cửa mặc định
 
         if not self.simulation_mode:
             try:
@@ -168,9 +250,11 @@ class DoorController:
                     GPIO.setmode(GPIO.BCM)
                 GPIO.setup(self.pin_a1a, GPIO.OUT)
                 GPIO.setup(self.pin_a2b, GPIO.OUT)
+
                 # Đặt trạng thái ban đầu - cửa đóng
                 GPIO.output(self.pin_a1a, GPIO.LOW)
                 GPIO.output(self.pin_a2b, GPIO.LOW)
+
                 print(f"[INFO] Door controller initialized with {self.gpio_mode}")
             except Exception as e:
                 print(f"[WARNING] Error initializing GPIO, switching to simulation mode: {e}")
@@ -178,25 +262,50 @@ class DoorController:
         else:
             print("[INFO] Door controller initialized in simulation mode")
 
-    def open_door(self):
+    def open_door(self, duration=None):
+        """
+        Mở cửa với khả năng tùy chọn để đóng sau một khoảng thời gian
+
+        :param duration: Thời gian giữ cửa mở (giây). Nếu None, sử dụng giá trị mặc định
+        """
         with self.lock:
             # Record the state change regardless of GPIO success
             self.door_open = True
             self.last_open_time = time.time()
 
+            # Sử dụng thời gian mở mặc định nếu không được chỉ định
+            open_time = duration if duration is not None else self.open_duration
+
             if not self.simulation_mode:
                 try:
-                    # Mở cửa bằng GPIO
-                    print("[INFO] Opening door using GPIO...")
-                    GPIO.output(self.pin_a1a, GPIO.HIGH)
-                    GPIO.output(self.pin_a2b, GPIO.LOW)
+                    # Mở cửa bằng GPIO với điều khiển dừng motor
+                    print(f"[INFO] Opening door using GPIO for {open_time} seconds...")
+
+                    # Sử dụng phương thức điều khiển motor mới
+                    if hasattr(GPIO, 'controlled_motor_output'):
+                        GPIO.controlled_motor_output(
+                            self.pin_a1a,
+                            self.pin_a2b,
+                            duration=open_time
+                        )
+                    else:
+                        # Fallback cho các thư viện không hỗ trợ controlled_motor_output
+                        GPIO.output(self.pin_a1a, GPIO.HIGH)
+                        GPIO.output(self.pin_a2b, GPIO.LOW)
+
+                        # Tạo timer để dừng motor sau một khoảng thời gian
+                        threading.Timer(open_time, self.close_door).start()
+
                 except Exception as e:
                     print(f"[WARNING] Error controlling GPIO when opening door: {e}")
                     # Switch to simulation if GPIO fails
                     self.simulation_mode = True
             else:
                 # Mô phỏng mở cửa trong chế độ giả lập
-                print("[SIM] Opening door (simulated)...")
+                print(f"[SIM] Opening door for {open_time} seconds (simulated)...")
+
+                # Simulate auto-close for simulation mode
+                threading.Timer(open_time, self.close_door).start()
 
     def close_door(self):
         with self.lock:
@@ -207,8 +316,18 @@ class DoorController:
                 try:
                     # Đóng cửa bằng GPIO
                     print("[INFO] Closing door using GPIO...")
-                    GPIO.output(self.pin_a1a, GPIO.LOW)
-                    GPIO.output(self.pin_a2b, GPIO.LOW)
+
+                    # Sử dụng phương thức điều khiển motor mới
+                    if hasattr(GPIO, 'controlled_motor_output'):
+                        GPIO.controlled_motor_output(
+                            self.pin_a1a,
+                            self.pin_a2b,
+                            duration=0  # Dừng ngay lập tức
+                        )
+                    else:
+                        GPIO.output(self.pin_a1a, GPIO.LOW)
+                        GPIO.output(self.pin_a2b, GPIO.LOW)
+
                 except Exception as e:
                     print(f"[WARNING] Error controlling GPIO when closing door: {e}")
                     # Switch to simulation if GPIO fails
@@ -226,30 +345,11 @@ class DoorController:
     def cleanup(self):
         if not self.simulation_mode:
             try:
+                # Thêm dừng motor trước khi cleanup
+                GPIO.output(self.pin_a1a, GPIO.LOW)
+                GPIO.output(self.pin_a2b, GPIO.LOW)
+
                 GPIO.cleanup()
                 print("[INFO] GPIO resources cleaned up")
             except Exception as e:
                 print(f"[WARNING] Error cleaning up GPIO: {e}")
-        else:
-            print("[SIM] GPIO cleanup (simulated)")
-
-
-# Ví dụ cách sử dụng:
-if __name__ == "__main__":
-    try:
-        # Sử dụng pin 14 và 15 cho điều khiển cửa
-        door = DoorController(14, 15)
-
-        print("Mở cửa...")
-        door.open_door()
-        time.sleep(2)
-
-        print("Đóng cửa...")
-        door.close_door()
-
-    except KeyboardInterrupt:
-        print("Chương trình bị dừng bởi người dùng")
-    finally:
-        if 'door' in locals():
-            door.cleanup()
-        print("Chương trình kết thúc")
