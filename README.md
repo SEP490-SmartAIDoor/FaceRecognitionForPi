@@ -14,7 +14,7 @@ Dự án được tổ chức thành các module riêng biệt để dễ bảo 
 
 ## Yêu cầu phần cứng
 
-- Raspberry Pi 4 Model B (64-bit)
+- Raspberry Pi 4 Model B (64-bit) hoặc Raspberry Pi 5
 - Camera (Pi Camera hoặc USB camera)
 - Mạch điều khiển motor (kết nối với chân GPIO 14 và 15)
 - Màn hình hiển thị (tùy chọn)
