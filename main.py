@@ -279,7 +279,26 @@ class FaceRecognitionDoorSystem:
                         # Extract data from the response
                         employee_name = response.data.get('employeeName', '')
                         has_access = response.data.get('hasAccessPermission', False)
+                        access_denied_reason = response.data.get('accessDeniedReason', '')
                         status_str = "Authorized" if has_access else "Denied"
+
+                        # Handle Unicode for Vietnamese characters
+                        if employee_name:
+                            try:
+                                # Try to ensure name is in a safe encoding for OpenCV
+                                employee_name = employee_name.encode('latin-1', 'replace').decode('latin-1')
+                            except:
+                                # If that fails, remove any non-ASCII characters
+                                employee_name = ''.join(c for c in employee_name if ord(c) < 128)
+
+                        if access_denied_reason:
+                            try:
+                                # Try to convert Vietnamese to ASCII equivalents
+                                access_denied_reason = access_denied_reason.encode('latin-1', 'replace').decode(
+                                    'latin-1')
+                            except:
+                                # If that fails, remove any non-ASCII characters
+                                access_denied_reason = ''.join(c for c in access_denied_reason if ord(c) < 128)
 
                         # Update cache
                         with self.api_lock:
@@ -288,13 +307,22 @@ class FaceRecognitionDoorSystem:
                                 'is_authorized': has_access,
                                 'last_verified': time.time(),
                                 'api_message': f"API: {status_str}",
-                                'access_denied_reason': response.data.get('accessDeniedReason',
-                                                                          '') if not has_access else ""
+                                'access_denied_reason': access_denied_reason if not has_access else ""
                             }
 
                         print(f"[INFO] API result: {status_str}, Name: {employee_name}")
+                        if not has_access:
+                            print(f"[INFO] Access denied reason: {access_denied_reason}")
                     else:
+                        # Extract message from response
                         error_message = response.message or "Employee information not found"
+
+                        # Handle Unicode for message
+                        try:
+                            error_message = error_message.encode('latin-1', 'replace').decode('latin-1')
+                        except:
+                            error_message = ''.join(c for c in error_message if ord(c) < 128)
+
                         print(f"[WARNING] API did not return valid data: {error_message}")
 
                         # Add to cache to prevent repeated failed calls
@@ -327,18 +355,24 @@ class FaceRecognitionDoorSystem:
                     self.api_request_queue.task_done()
 
     def get_employee_info_from_cache(self, employee_id, access_type):
-        """Get employee information from cache"""
+        """
+        Get employee information from cache
+
+        Returns:
+            tuple: (is_authorized, employee_name, api_message, access_denied_reason)
+        """
         with self.api_lock:
             cache_key = f"{employee_id}_{access_type}"
             if cache_key in self.recognized_employee_info:
                 info = self.recognized_employee_info[cache_key]
                 return (
                     info.get('is_authorized', False),
-                    info.get('employee_name', ""),  # Return empty string if not found
+                    info.get('employee_name', ""),
                     info.get('api_message', "From cache"),
                     info.get('access_denied_reason', "")
                 )
-            return False, "Verifying...", "Pending verification", ""  # Default values
+            # Return default values if not in cache
+            return False, "", "Verifying...", ""
 
     def request_employee_verification(self, employee_id, access_type):
         """Queue an employee verification request for async processing"""
@@ -379,15 +413,30 @@ class FaceRecognitionDoorSystem:
                     is_authorized, employee_name, api_message, access_denied_reason = self.get_employee_info_from_cache(
                         employee_id, "ENTRY")
 
+                    # Determine access status for UI display
+                    access_status = "AUTHORIZED" if is_authorized else "DENIED" if access_denied_reason else "VERIFYING"
+
+                    # Choose appropriate status message
+                    status_message = ""
+                    if access_status == "AUTHORIZED":
+                        status_message = "Employee has access permission"
+                    elif access_status == "DENIED":
+                        # Use the specific reason from API if available
+                        status_message = access_denied_reason if access_denied_reason else "Access denied"
+                    else:
+                        status_message = "Verifying access permission..."
+
                     # Display name or verification status message
-                    display_name = employee_name if employee_name else "Verifying..."
+                    display_name = employee_name if employee_name else f"ID:{employee_id}"
 
                     # Update UI with recognition results
                     processed_frame, _ = self.entry_ui_helper.draw_ui(
                         frame,
                         self.door_controller.is_door_open(),
                         name=display_name,
-                        confidence=confidence
+                        confidence=confidence,
+                        access_status=access_status,
+                        status_message=status_message
                     )
 
                     # Check if authorized and detection is stable
@@ -411,21 +460,8 @@ class FaceRecognitionDoorSystem:
                         elif self.door_controller.is_door_open() and (
                                 current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
                             self.door_controller.close_door()
-                    elif self.entry_ui_helper.is_stable_detection(employee_id) and not is_authorized:
-                        # Show access denied reason if available
-                        if access_denied_reason:
-                            # Display access denied message and reason
-                            cv2.putText(processed_frame, "ACCESS DENIED",
-                                        (int(frame.shape[1] / 2) - 150, 30),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                            cv2.putText(processed_frame, access_denied_reason,
-                                        (30, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        else:
-                            # Display only access denied message
-                            cv2.putText(processed_frame, "ACCESS DENIED",
-                                        (int(frame.shape[1] / 2) - 150, 30),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-
+                    elif self.entry_ui_helper.is_stable_detection(
+                            employee_id) and not is_authorized and access_denied_reason:
                         # Log denied access
                         self.access_logger.log_access(
                             employee_id=employee_id,
@@ -473,15 +509,30 @@ class FaceRecognitionDoorSystem:
                     is_authorized, employee_name, api_message, access_denied_reason = self.get_employee_info_from_cache(
                         employee_id, "EXIT")
 
+                    # Determine access status for UI display
+                    access_status = "AUTHORIZED" if is_authorized else "DENIED" if access_denied_reason else "VERIFYING"
+
+                    # Choose appropriate status message
+                    status_message = ""
+                    if access_status == "AUTHORIZED":
+                        status_message = "Employee has exit permission"
+                    elif access_status == "DENIED":
+                        # Use the specific reason from API if available
+                        status_message = access_denied_reason if access_denied_reason else "Exit denied"
+                    else:
+                        status_message = "Verifying exit permission..."
+
                     # Display name or verification status message
-                    display_name = employee_name if employee_name else "Verifying..."
+                    display_name = employee_name if employee_name else f"ID:{employee_id}"
 
                     # Update UI with recognition results
                     processed_frame, _ = self.exit_ui_helper.draw_ui(
                         frame,
                         self.door_controller.is_door_open(),
                         name=display_name,
-                        confidence=confidence
+                        confidence=confidence,
+                        access_status=access_status,
+                        status_message=status_message
                     )
 
                     # Check if authorized and detection is stable
@@ -505,21 +556,8 @@ class FaceRecognitionDoorSystem:
                         elif self.door_controller.is_door_open() and (
                                 current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
                             self.door_controller.close_door()
-                    elif self.exit_ui_helper.is_stable_detection(employee_id) and not is_authorized:
-                        # Show access denied reason if available
-                        if access_denied_reason:
-                            # Display access denied message and reason
-                            cv2.putText(processed_frame, "ACCESS DENIED",
-                                        (int(frame.shape[1] / 2) - 150, 30),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                            cv2.putText(processed_frame, access_denied_reason,
-                                        (30, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        else:
-                            # Display only access denied message
-                            cv2.putText(processed_frame, "ACCESS DENIED",
-                                        (int(frame.shape[1] / 2) - 150, 30),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-
+                    elif self.exit_ui_helper.is_stable_detection(
+                            employee_id) and not is_authorized and access_denied_reason:
                         # Log denied access
                         self.access_logger.log_access(
                             employee_id=employee_id,
