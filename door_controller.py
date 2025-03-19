@@ -39,7 +39,7 @@ class DummyGPIO:
 if not SIMULATION_MODE:
     try:
         # Thử sử dụng lgpio trước (thư viện mới và tốt hơn cho Raspberry Pi Bookworm)
-        import lgpio as GPIO
+        import lgpio
 
         GPIO_MODE = "LGPIO"
         print("[INFO] Using lgpio library")
