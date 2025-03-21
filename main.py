@@ -1,4 +1,7 @@
 import time
+import signal
+import sys
+import atexit
 import cv2
 import os
 import platform
@@ -445,12 +448,22 @@ class FaceRecognitionDoorSystem:
                         # Check conditions to open door
                         current_time = time.time()
                         last_open_time = self.door_controller.get_last_open_time()
+                        door_is_open = self.door_controller.is_door_open()
+                        door_in_transition = self.door_controller.is_door_in_transition()
+                        min_interval_ok = (current_time - last_open_time) >= config.MIN_OPEN_INTERVAL
 
-                        # Nếu cửa đang đóng và đã đủ thời gian giữa các lần mở
-                        if not self.door_controller.is_door_open() and (
-                                current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
+                        print(f"[DEBUG] Door status - Open: {door_is_open}, In transition: {door_in_transition}")
+                        print(
+                            f"[DEBUG] Last opened: {current_time - last_open_time:.1f}s ago, Min interval: {config.MIN_OPEN_INTERVAL}s")
+
+                        # Chỉ mở cửa nếu:
+                        # 1. Cửa không ở trạng thái mở
+                        # 2. Cửa không đang trong quá trình chuyển tiếp (mở hoặc đóng)
+                        # 3. Đã qua đủ thời gian giữa các lần mở
+                        if not door_is_open and not door_in_transition and min_interval_ok:
                             print(f"[INFO] Opening door for authorized employee: {employee_id} - {employee_name}")
-                            # Mở cửa với thời gian mặc định
+
+                            # Mở cửa
                             self.door_controller.open_door()
 
                             # Log successful access
@@ -463,12 +476,16 @@ class FaceRecognitionDoorSystem:
                                 async_log=True  # Use async logging
                             )
                         else:
-                            # In ra thông tin debug nếu không mở cửa
-                            if self.door_controller.is_door_open():
-                                print(f"[DEBUG] Door already open, not activating motor again")
-                            elif (current_time - last_open_time) < config.MIN_OPEN_INTERVAL:
+                            # Ghi log chi tiết về lý do không mở cửa
+                            if door_is_open:
                                 print(
-                                    f"[DEBUG] Min interval not reached: {current_time - last_open_time:.1f}s < {config.MIN_OPEN_INTERVAL}s")
+                                    f"[INFO] Door already open, not opening again for: {employee_id} - {employee_name}")
+                            elif door_in_transition:
+                                print(f"[INFO] Door is in transition state, cannot open/close now")
+                            elif not min_interval_ok:
+                                time_since_last = current_time - last_open_time
+                                time_to_wait = config.MIN_OPEN_INTERVAL - time_since_last
+                                print(f"[INFO] Must wait {time_to_wait:.1f}s more before opening door again")
                     elif self.entry_ui_helper.is_stable_detection(
                             employee_id) and not is_authorized and access_denied_reason:
                         # Log denied access
@@ -622,10 +639,21 @@ class FaceRecognitionDoorSystem:
         """Run the face recognition system"""
         try:
             print("[INFO] Starting face recognition system...")
+
+            # Cài đặt xử lý tín hiệu để đảm bảo cleanup được gọi khi Ctrl+C
+            def signal_handler(sig, frame):
+                print("\n[INFO] Shutdown signal received, cleaning up...")
+                self.cleanup()
+                sys.exit(0)
+
+            # Đăng ký xử lý tín hiệu
+            signal.signal(signal.SIGINT, signal_handler)
+            signal.signal(signal.SIGTERM, signal_handler)
+
+            # Bắt đầu vòng lặp chính
             frame_counter = 0
             last_fps_check = time.time()
             frames_count = 0
-
             # Prepare dummy frames if cameras don't work
             entry_dummy_frame = None
             exit_dummy_frame = None
@@ -711,7 +739,7 @@ class FaceRecognitionDoorSystem:
                 time.sleep(0.01)
 
         except KeyboardInterrupt:
-            print("[INFO] System stopped by user")
+            print("\n[INFO] System stopped by user")
         except Exception as e:
             print(f"[ERROR] Unexpected error: {e}")
         finally:
@@ -719,21 +747,61 @@ class FaceRecognitionDoorSystem:
 
     def cleanup(self):
         """Clean up resources when finished"""
-        # Release camera
-        if self.entry_camera is not None and self.entry_camera.isOpened():
-            self.entry_camera.release()
+        print("[INFO] Starting system cleanup...")
 
-        cv2.destroyAllWindows()
+        # Đảm bảo cửa đóng trước khi giải phóng tài nguyên
+        if hasattr(self, 'door_controller'):
+            print("[INFO] Ensuring door is closed before shutdown...")
+            self.door_controller.cleanup()  # Phương thức này sẽ đóng cửa trước
 
-        # Clean up GPIO resources
-        self.door_controller.cleanup()
+        # Release cameras
+        if hasattr(self, 'entry_camera') and self.entry_camera is not None:
+            try:
+                if self.entry_camera.isOpened():
+                    self.entry_camera.release()
+                    print("[INFO] Entry camera released")
+            except Exception as e:
+                print(f"[WARNING] Error releasing entry camera: {e}")
+
+        if hasattr(self, 'exit_camera') and self.exit_camera is not None:
+            try:
+                if self.exit_camera.isOpened():
+                    self.exit_camera.release()
+                    print("[INFO] Exit camera released")
+            except Exception as e:
+                print(f"[WARNING] Error releasing exit camera: {e}")
+
+        # Release picamera2 resources if used
+        if hasattr(self, 'picam2_entry') and self.picam2_entry is not None:
+            try:
+                self.picam2_entry.close()
+                print("[INFO] Entry picamera2 closed")
+            except Exception as e:
+                print(f"[WARNING] Error closing entry picamera2: {e}")
+
+        if hasattr(self, 'picam2_exit') and self.picam2_exit is not None:
+            try:
+                self.picam2_exit.close()
+                print("[INFO] Exit picamera2 closed")
+            except Exception as e:
+                print(f"[WARNING] Error closing exit picamera2: {e}")
+
+        # Destroy OpenCV windows
+        try:
+            cv2.destroyAllWindows()
+            print("[INFO] OpenCV windows closed")
+        except Exception as e:
+            print(f"[WARNING] Error closing OpenCV windows: {e}")
 
         # Stop API worker thread
         try:
-            self.api_request_queue.put(None)  # Signal to stop
-            self.api_thread_pool.shutdown(wait=False)
-        except:
-            pass
+            if hasattr(self, 'api_request_queue'):
+                self.api_request_queue.put(None)  # Signal to stop
+            if hasattr(self, 'api_thread_pool'):
+                self.api_thread_pool.shutdown(wait=False)
+            print("[INFO] API worker threads stopped")
+        except Exception as e:
+            print(f"[WARNING] Error stopping API worker threads: {e}")
 
         # Stop SignalR client
         try:
@@ -751,7 +819,7 @@ class FaceRecognitionDoorSystem:
                     employee_name="System Shutdown",
                     log_type=AccessLogType.EXIT,
                     success=True,
-                    message="System stopped normally",
+                    message="System stopped normally and door closed",
                     async_log=False  # Ensure log is written before exit
                 )
         except Exception as e:
@@ -762,7 +830,25 @@ class FaceRecognitionDoorSystem:
 
 if __name__ == "__main__":
     # Initialize and run the system
+    door_system = None
+
+
+    def cleanup_at_exit():
+        """Hàm được gọi khi chương trình thoát"""
+        global door_system
+        if door_system is not None:
+            print("[INFO] Running cleanup at exit...")
+            try:
+                door_system.cleanup()
+            except Exception as e:
+                print(f"[ERROR] Error during cleanup at exit: {e}")
+
+
+    # Đăng ký hàm cleanup khi thoát
+    atexit.register(cleanup_at_exit)
+
     try:
+        # Khởi tạo hệ thống
         door_system = FaceRecognitionDoorSystem()
 
         # Log system startup
@@ -779,8 +865,21 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"[WARNING] Could not write startup log: {e}")
 
-        # Run the system
+
+        # Đăng ký xử lý tín hiệu
+        def signal_handler(sig, frame):
+            print("\n[INFO] Shutdown signal received, cleaning up...")
+            if door_system is not None:
+                door_system.cleanup()
+            sys.exit(0)
+
+
+        signal.signal(signal.SIGINT, signal_handler)
+        signal.signal(signal.SIGTERM, signal_handler)
+
+        # Chạy hệ thống
         door_system.run()
+
     except Exception as e:
         print(f"[ERROR] Error starting system: {e}")
 
