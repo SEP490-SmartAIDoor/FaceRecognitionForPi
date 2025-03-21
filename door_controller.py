@@ -335,28 +335,20 @@ class DoorController:
         with self.lock:
             # Nếu cửa đã mở, chỉ cập nhật timer
             if self.door_open:
-                # Cập nhật timer đóng cửa
-                if self.auto_close_timer:
+                if duration is not None and self.auto_close_timer:
                     self.auto_close_timer.cancel()
 
-                # Sử dụng thời gian mở mặc định nếu không được chỉ định
-                open_time = duration if duration is not None else self.open_duration
-
-                # Tạo timer tự động đóng cửa mới
-                self.auto_close_timer = threading.Timer(open_time, self.close_door)
-                self.auto_close_timer.start()
-                print(f"[INFO] Door already open, resetting auto-close timer to {open_time} seconds")
+                    self.auto_close_timer = threading.Timer(duration, self.close_door)
+                    self.auto_close_timer.start()
+                    print(f"[INFO] Door already open, extended open timer to {duration} seconds")
                 return
 
-            # Hủy timer đóng cửa cũ nếu tồn tại
             if self.auto_close_timer:
                 self.auto_close_timer.cancel()
 
-            # Đặt trạng thái và thời gian
             self.door_open = True
             self.last_open_time = time.time()
 
-            # Chạy động cơ để mở cửa
             self._run_motor_open()
             print("[INFO] Door is opening...")
 

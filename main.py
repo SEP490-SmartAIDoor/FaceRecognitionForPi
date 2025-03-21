@@ -462,9 +462,13 @@ class FaceRecognitionDoorSystem:
                                 message=api_message,
                                 async_log=True  # Use async logging
                             )
-                        elif self.door_controller.is_door_open() and (
-                                current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
-                            self.door_controller.close_door()
+                        else:
+                            # In ra thông tin debug nếu không mở cửa
+                            if self.door_controller.is_door_open():
+                                print(f"[DEBUG] Door already open, not activating motor again")
+                            elif (current_time - last_open_time) < config.MIN_OPEN_INTERVAL:
+                                print(
+                                    f"[DEBUG] Min interval not reached: {current_time - last_open_time:.1f}s < {config.MIN_OPEN_INTERVAL}s")
                     elif self.entry_ui_helper.is_stable_detection(
                             employee_id) and not is_authorized and access_denied_reason:
                         # Log denied access
