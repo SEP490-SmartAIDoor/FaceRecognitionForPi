@@ -226,13 +226,29 @@ class UIHelper:
         return display_frame, (box_x, box_y, self.box_width, self.box_height)
 
     def is_stable_detection(self, current_name):
-        """Check if the current detection has been stable for a certain number of frames"""
-        if len(self.detection_buffer) < self.max_frames:
+        """
+        Kiểm tra xem nhận diện hiện tại có ổn định qua nhiều khung hình không
+        Trả về True nếu nhận diện đủ ổn định để thực hiện hành động
+        """
+        # Nếu không có tên được cung cấp, trả về False
+        if current_name is None:
             return False
 
-        # Count occurrences of the current name in the buffer
+        # Thêm kiểm tra xem buffer có phần tử không (mà không yêu cầu đủ max_frames)
+        if not self.detection_buffer:
+            return False
+
+        # Đếm số lần xuất hiện của tên hiện tại trong buffer
         name_count = sum(1 for name in self.detection_buffer if name == current_name)
 
-        # Return True if the name appears in at least 70% of recent frames
-        stability_threshold = int(self.max_frames * 0.7)
+        # Tính toán ngưỡng ổn định dựa trên số phần tử thực trong buffer
+        buffer_size = len(self.detection_buffer)
+
+        # Điều chỉnh ngưỡng ổn định - chỉ cần 50% thay vì 70%
+        stability_threshold = max(int(buffer_size * 0.5), 2)  # Ít nhất 2 khung hình hoặc 50%
+
+        # Thêm debug để xem giá trị
+        print(f"[DEBUG] Stability check: {name_count}/{buffer_size} matches for {current_name}, " +
+              f"threshold: {stability_threshold}, stable: {name_count >= stability_threshold}")
+
         return name_count >= stability_threshold

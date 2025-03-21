@@ -51,7 +51,9 @@ class FaceRecognitionDoorSystem:
         # Initialize door controller
         self.door_controller = DoorController(
             pin_a1a=config.MOTOR_PIN_A1A,
-            pin_a2b=config.MOTOR_PIN_A2B
+            pin_a2b=config.MOTOR_PIN_A2B,
+            open_duration=getattr(config, 'DOOR_OPEN_DURATION', 10.0),  # Sử dụng từ config hoặc mặc định 10 giây
+            motor_run_time=getattr(config, 'MOTOR_RUN_TIME', 2.0)  # Thêm tham số mới, mặc định 2 giây
         )
 
         # Initialize UI helper for entry and exit cameras
@@ -439,15 +441,18 @@ class FaceRecognitionDoorSystem:
                         status_message=status_message
                     )
 
-                    # Check if authorized and detection is stable
                     if is_authorized and self.entry_ui_helper.is_stable_detection(employee_id):
                         # Check conditions to open door
                         current_time = time.time()
                         last_open_time = self.door_controller.get_last_open_time()
 
+                        # Nếu cửa đang đóng và đã đủ thời gian giữa các lần mở
                         if not self.door_controller.is_door_open() and (
                                 current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
+                            print(f"[INFO] Opening door for authorized employee: {employee_id} - {employee_name}")
+                            # Mở cửa với thời gian mặc định
                             self.door_controller.open_door()
+
                             # Log successful access
                             self.access_logger.log_access(
                                 employee_id=employee_id,
