@@ -35,9 +35,9 @@ MIN_OPEN_INTERVAL = 1.0   # Minimum time between door open operations
 MOTOR_RUN_TIME = 2.0      # Time to run the motor to open/close the door
 
 # Cấu hình camera
-CAMERA_WIDTH = 480
-CAMERA_HEIGHT = 320
-MAX_STABLE_FRAMES = 10
+CAMERA_WIDTH = 640
+CAMERA_HEIGHT = 480
+MAX_STABLE_FRAMES = 5
 
 # Cấu hình nhận diện
 RECOGNITION_THRESHOLD = 0.7  # Ngưỡng tin cậy khi nhận diện
