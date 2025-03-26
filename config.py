@@ -28,6 +28,7 @@ AUTHORIZED_IDS = ["0fc203fa-d40b-47b7-8e7f-68ab67ec798d", "d6a583e1-4e2e-4e4f-89
 # Cấu hình chân GPIO
 MOTOR_PIN_A1A = 14
 MOTOR_PIN_A2B = 15
+OPEN_DOOR_BUTTON_PIN = 17
 
 # Door operation settings
 DOOR_OPEN_DURATION = 8.0  # Time to keep door open (seconds)
