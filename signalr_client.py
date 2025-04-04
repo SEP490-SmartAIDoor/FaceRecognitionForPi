@@ -322,27 +322,52 @@ class SignalRClient:
 
     def _update_config(self, model_path):
         """
-        Cập nhật đường dẫn model trong cấu hình
+        Cập nhật đường dẫn model trong cấu hình và lưu vào file config.py
 
         Args:
             model_path: Đường dẫn đến file model mới
         """
         try:
-            # Cập nhật MODEL_PATH trong config.py (runtime)
-            config.MODEL_PATH = model_path
+            # Lấy tên file từ đường dẫn đầy đủ
+            model_filename = os.path.basename(model_path)
+
+            # Cập nhật MODEL_PATH trong config runtime (chỉ tên file, không phải đường dẫn đầy đủ)
+            config.MODEL_PATH = model_filename
+            logger.info(f"Updated runtime MODEL_PATH to: {model_filename}")
+
+            # Lưu thay đổi vào file config.py
+            config_file_path = os.path.abspath(os.path.join(os.path.dirname(__file__), 'config.py'))
+            if os.path.exists(config_file_path):
+                # Đọc nội dung file config.py
+                with open(config_file_path, 'r') as f:
+                    config_content = f.read()
+
+                # Tìm và thay thế giá trị MODEL_PATH
+                import re
+                pattern = r'MODEL_PATH\s*=\s*["\'].*?["\']'
+                replacement = f'MODEL_PATH = "{model_filename}"'
+
+                if re.search(pattern, config_content):
+                    new_config = re.sub(pattern, replacement, config_content)
+
+                    # Ghi lại vào file config.py
+                    with open(config_file_path, 'w') as f:
+                        f.write(new_config)
+
+                    logger.info(f"Updated config.py with new MODEL_PATH: {model_filename}")
+                else:
+                    logger.warning("Could not find MODEL_PATH setting in config.py to update")
+            else:
+                logger.warning(f"Config file not found at {config_file_path}")
 
             # Tạo file trigger để thông báo cập nhật model
-            if os.path.dirname(model_path):
-                trigger_path = os.path.join(os.path.dirname(model_path), "model_updated.trigger")
-            else:
-                # Nếu model_path là tên file đơn thuần, tạo trigger trong thư mục hiện tại
-                trigger_path = "model_updated.trigger"
+            trigger_dir = config.MODELS_DIRECTORY if config.MODELS_DIRECTORY else "."
+            trigger_path = os.path.join(trigger_dir, "model_updated.trigger")
 
             with open(trigger_path, 'w') as f:
-                f.write(f"{time.time()}")
+                f.write(f"{model_filename},{time.time()}")
 
             logger.info(f"Created model update trigger file: {trigger_path}")
-            logger.info(f"Updated MODEL_PATH to: {model_path}")
 
         except Exception as e:
             logger.error(f"Error updating config: {str(e)}")

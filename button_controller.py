@@ -97,9 +97,32 @@ class ButtonController:
             self.last_press_time = current_time
             print(f"[INFO] Button pressed on pin {channel}")
 
-            # Kích hoạt mở cửa
+            # Kích hoạt mở cửa hoặc reset thời gian
             if self.door_controller:
-                self.door_controller.open_door()
+                if self.door_controller.is_door_open():
+                    # Nếu cửa đang mở, reset thời gian giữ cửa
+                    print("[INFO] Door already open, resetting open duration")
+
+                    # Hủy timer hiện tại nếu tồn tại
+                    if hasattr(self.door_controller, 'auto_close_timer') and self.door_controller.auto_close_timer:
+                        self.door_controller.auto_close_timer.cancel()
+                        self.door_controller.auto_close_timer = None
+
+                    # Tạo timer mới để tự động đóng cửa sau thời gian mở
+                    self.door_controller.auto_close_timer = threading.Timer(
+                        self.door_controller.open_duration,
+                        self.door_controller.close_door
+                    )
+                    self.door_controller.auto_close_timer.start()
+                    print(f"[INFO] Door will remain open for {self.door_controller.open_duration} more seconds")
+
+                elif not self.door_controller.is_door_in_transition():
+                    # Nếu cửa đóng và không trong quá trình chuyển tiếp, mở cửa
+                    print("[INFO] Opening door by button press")
+                    self.door_controller.open_door()
+
+                else:
+                    print("[INFO] Door is in transition, cannot process button press")
             else:
                 print("[WARNING] Door controller not available")
 

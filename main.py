@@ -9,6 +9,7 @@ import threading
 import numpy as np
 import queue
 from concurrent.futures import ThreadPoolExecutor
+from button_controller import ButtonController
 
 # Check system environment
 IS_RASPBERRY_PI = platform.system() == "Linux" and platform.machine().startswith(("arm", "aarch"))
@@ -51,6 +52,47 @@ class FaceRecognitionDoorSystem:
             print(f"[ERROR] Error loading model: {e}")
             self._load_latest_model()
 
+        # Kiểm tra xem có file trigger báo hiệu model mới không
+        trigger_dir = config.MODELS_DIRECTORY if config.MODELS_DIRECTORY else "."
+        trigger_path = os.path.join(trigger_dir, "model_updated.trigger")
+
+        if os.path.exists(trigger_path):
+            try:
+                # Đọc nội dung file trigger
+                with open(trigger_path, 'r') as f:
+                    trigger_content = f.read().strip()
+
+                # Định dạng trong file trigger có thể là: model_filename,timestamp
+                parts = trigger_content.split(',')
+                if len(parts) >= 1:
+                    model_filename = parts[0]
+                    print(f"[INFO] Found model update trigger with model: {model_filename}")
+
+                    # Tạo đường dẫn đầy đủ cho model
+                    model_full_path = os.path.join(config.MODELS_DIRECTORY, model_filename)
+
+                    # Kiểm tra xem file model có tồn tại không
+                    if os.path.exists(model_full_path):
+                        # Tải model
+                        if self.face_recognizer.load_employee_db(model_full_path):
+                            print(f"[INFO] Successfully loaded model from trigger: {model_full_path}")
+                            # Cập nhật MODEL_PATH trong config runtime
+                            config.MODEL_PATH = model_filename
+                        else:
+                            print(f"[WARNING] Failed to load model from trigger: {model_full_path}")
+
+                # Xóa file trigger sau khi xử lý
+                os.remove(trigger_path)
+                print(f"[INFO] Removed model update trigger file after processing")
+
+            except Exception as e:
+                print(f"[WARNING] Error processing model update trigger: {e}")
+                # Cố gắng xóa file trigger có vấn đề
+                try:
+                    os.remove(trigger_path)
+                except:
+                    pass
+
         # Initialize door controller
         self.door_controller = DoorController(
             pin_a1a=config.MOTOR_PIN_A1A,
@@ -58,6 +100,12 @@ class FaceRecognitionDoorSystem:
             open_duration=getattr(config, 'DOOR_OPEN_DURATION', 10.0),  # Sử dụng từ config hoặc mặc định 10 giây
             motor_run_time=getattr(config, 'MOTOR_RUN_TIME', 2.0)  # Thêm tham số mới, mặc định 2 giây
         )
+
+        self.button_controller = ButtonController(
+            button_pin=getattr(config, 'BUTTON_PIN', 17),  # Lấy từ config hoặc dùng mặc định 17
+            door_controller=self.door_controller
+        )
+        print("[INFO] Button controller initialized")
 
         # Initialize UI helper for entry and exit cameras
         self.entry_ui_helper = UIHelper(max_frames=config.MAX_STABLE_FRAMES, camera_type="ENTRY")
@@ -185,7 +233,12 @@ class FaceRecognitionDoorSystem:
 
     def _load_latest_model(self):
         """
-        Tìm và tải model mới nhất trong thư mục models
+        Tìm và tải model mới nhất trong thư mục models.
+        Ưu tiên tải model được chỉ định trong config.MODEL_PATH trước,
+        nếu không tìm thấy sẽ tải model mới nhất theo thời gian sửa đổi.
+
+        Returns:
+            bool: True nếu tải thành công, False nếu thất bại
         """
         try:
             # Đảm bảo thư mục models tồn tại
@@ -194,7 +247,26 @@ class FaceRecognitionDoorSystem:
                 print(f"[INFO] Created models directory: {config.MODELS_DIRECTORY}")
                 return False
 
-            # Tìm tất cả các file pkl trong thư mục models
+            # Ưu tiên tải model từ MODEL_PATH trong config
+            if config.MODEL_PATH:
+                # Tạo đường dẫn đầy đủ cho model
+                model_full_path = os.path.join(config.MODELS_DIRECTORY, config.MODEL_PATH)
+
+                # Kiểm tra xem file model có tồn tại không
+                if os.path.exists(model_full_path):
+                    # Tải model
+                    success = self.face_recognizer.load_employee_db(model_full_path)
+                    if success:
+                        print(f"[INFO] Successfully loaded model from config.MODEL_PATH: {model_full_path}")
+                        return True
+                    else:
+                        print(f"[WARNING] Failed to load model from config.MODEL_PATH: {model_full_path}")
+                else:
+                    print(f"[WARNING] Model specified in config.MODEL_PATH not found: {model_full_path}")
+
+            # Nếu không tìm thấy hoặc không tải được model từ MODEL_PATH,
+            # tìm model mới nhất theo thời gian sửa đổi
+            print("[INFO] Searching for the latest model by modification time...")
             model_files = [f for f in os.listdir(config.MODELS_DIRECTORY) if f.endswith('_model.pkl')]
 
             if not model_files:
@@ -211,9 +283,10 @@ class FaceRecognitionDoorSystem:
             # Tải model
             success = self.face_recognizer.load_employee_db(model_path)
             if success:
-                print(f"[INFO] Loaded latest model: {model_path}")
-                # Cập nhật cấu hình
+                print(f"[INFO] Loaded latest model by modification time: {model_path}")
+                # Cập nhật cấu hình runtime (nhưng không ghi vào file config.py)
                 config.MODEL_PATH = latest_model
+                print(f"[INFO] Updated runtime config.MODEL_PATH to: {latest_model}")
                 return True
             else:
                 print(f"[ERROR] Failed to load latest model: {model_path}")
@@ -224,27 +297,51 @@ class FaceRecognitionDoorSystem:
             return False
 
     def on_model_update(self, model_path):
-        """Callback khi model được cập nhật từ SignalR"""
+        """
+        Callback khi model được cập nhật từ SignalR
+
+        Args:
+            model_path: Đường dẫn đến file model mới
+        """
         try:
             print(f"[INFO] Received model update notification: {model_path}")
 
-            # Reload model
-            if os.path.exists(model_path):
-                success = self.face_recognizer.load_employee_db(model_path)
-                if success:
-                    print(f"[INFO] Model successfully updated to: {model_path}")
-
-                    # Cập nhật MODEL_PATH trong config
-                    # Lấy tên file từ đường dẫn đầy đủ
-                    model_filename = os.path.basename(model_path)
-                    config.MODEL_PATH = model_filename
-                    print(f"[INFO] Updated MODEL_PATH in config to: {model_filename}")
-                else:
-                    print(f"[ERROR] Failed to load updated model from: {model_path}")
-            else:
+            # Xác nhận model_path hợp lệ
+            if not os.path.exists(model_path):
                 print(f"[ERROR] Model file not found at: {model_path}")
+                return False
+
+            # Tải model mới
+            success = self.face_recognizer.load_employee_db(model_path)
+            if success:
+                print(f"[INFO] Model successfully updated to: {model_path}")
+
+                # Lấy tên file từ đường dẫn đầy đủ
+                model_filename = os.path.basename(model_path)
+
+                # Cập nhật MODEL_PATH trong config runtime
+                config.MODEL_PATH = model_filename
+                print(f"[INFO] Updated runtime MODEL_PATH to: {model_filename}")
+
+                # Xóa file trigger nếu tồn tại (dọn dẹp sau khi đã xử lý)
+                trigger_dir = config.MODELS_DIRECTORY if config.MODELS_DIRECTORY else "."
+                trigger_path = os.path.join(trigger_dir, "model_updated.trigger")
+
+                if os.path.exists(trigger_path):
+                    try:
+                        os.remove(trigger_path)
+                        print(f"[INFO] Removed model update trigger file: {trigger_path}")
+                    except Exception as e:
+                        print(f"[WARNING] Could not remove trigger file: {e}")
+
+                return True
+            else:
+                print(f"[ERROR] Failed to load updated model from: {model_path}")
+                return False
+
         except Exception as e:
             print(f"[ERROR] Error handling model update: {e}")
+            return False
 
     def api_worker(self):
         """Background worker thread to process API requests"""
@@ -753,6 +850,14 @@ class FaceRecognitionDoorSystem:
         if hasattr(self, 'door_controller'):
             print("[INFO] Ensuring door is closed before shutdown...")
             self.door_controller.cleanup()  # Phương thức này sẽ đóng cửa trước
+
+        # Cleanup button controller
+        if hasattr(self, 'button_controller'):
+            try:
+                self.button_controller.cleanup()
+                print("[INFO] Button controller cleaned up")
+            except Exception as e:
+                print(f"[WARNING] Error cleaning up button controller: {e}")
 
         # Release cameras
         if hasattr(self, 'entry_camera') and self.entry_camera is not None:
