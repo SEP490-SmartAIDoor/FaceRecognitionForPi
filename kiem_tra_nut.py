@@ -1,121 +1,70 @@
 #!/usr/bin/env python3
-# fixed_lgpio_button_test.py - Script kiểm tra nút bấm đã sửa cho Raspberry Pi 5 với lgpio
-
+# simple_gpio_test.py
 import time
 import sys
-import threading
 
-# Nếu lgpio không có sẵn, chạy mô phỏng
 try:
     import lgpio
 
     LGPIO_AVAILABLE = True
-    print("[INFO] Đã import thành công thư viện lgpio")
+    print("[INFO] Đã nhận diện thư viện lgpio")
 except ImportError:
     LGPIO_AVAILABLE = False
-    print("[WARNING] Không tìm thấy thư viện lgpio - chạy ở chế độ mô phỏng")
+    print("[ERROR] Không thể import lgpio")
+    sys.exit(1)
 
-# Cấu hình chân nút bấm
-BUTTON_PIN = 17  # Chân GPIO cho nút bấm mở cửa
+# Cấu hình chân GPIO để test
+BUTTON_PIN = 17  # Thay đổi nếu bạn đang sử dụng chân khác
 
-
-class ButtonTest:
-    def __init__(self):
-        self.button_pin = BUTTON_PIN
-        self.chip = None
-        self.running = True
-        self.setup()
-
-    def setup(self):
-        if not LGPIO_AVAILABLE:
-            print("[WARNING] lgpio không khả dụng, chạy ở chế độ mô phỏng")
-            return
-
-        try:
-            # Mở GPIO chip
-            self.chip = lgpio.gpiochip_open(0)
-
-            # Cấu hình chân GPIO là input (không cần flags)
-            # Lưu ý: lgpio không hỗ trợ SET_BIAS_PULL_UP như vậy
-            # Đối với Raspberry Pi 5 với lgpio, chúng ta sẽ cấu hình đầu vào cơ bản
-            lgpio.gpio_claim_input(self.chip, self.button_pin)
-            print(f"[INFO] Đã thiết lập nút bấm ở chân {self.button_pin}")
-            print("[INFO] Với lgpio, cần đảm bảo có điện trở kéo lên vật lý được kết nối với nút")
-
-            # Bắt đầu polling thread để theo dõi nút
-            self.monitoring_thread = threading.Thread(target=self.monitor_button, daemon=True)
-            self.monitoring_thread.start()
-            print("[INFO] Đã bắt đầu thread theo dõi nút bấm")
-
-        except Exception as e:
-            print(f"[ERROR] Lỗi thiết lập GPIO: {e}")
-
-    def monitor_button(self):
-        """Thread để theo dõi trạng thái nút bấm bằng polling"""
-        print("[INFO] Theo dõi nút bấm...")
-
-        # Lưu trạng thái trước đó để phát hiện thay đổi
-        last_state = 1  # Với pull-up, trạng thái mặc định là 1 (HIGH)
-
-        while self.running:
-            try:
-                # Đọc trạng thái nút
-                current_state = lgpio.gpio_read(self.chip, self.button_pin)
-
-                # Phát hiện thay đổi trạng thái từ 1->0 (nút được nhấn)
-                if last_state == 1 and current_state == 0:
-                    print(f"[INFO] Nút bấm được nhấn ở chân {self.button_pin}!")
-                    print("[INFO] Hành động này sẽ kích hoạt mở cửa")
-                    # Giả lập thời gian giữ nút để tránh phát hiện nhấn nhiều lần
-                    time.sleep(0.3)
-
-                # Phát hiện thay đổi trạng thái từ 0->1 (nút được nhả ra)
-                elif last_state == 0 and current_state == 1:
-                    print(f"[INFO] Nút bấm được nhả ra ở chân {self.button_pin}")
-
-                # In trạng thái nút mỗi 2 giây (để debug)
-                if int(time.time()) % 2 == 0:
-                    print(f"[DEBUG] Trạng thái nút bấm: {current_state} (0=nhấn, 1=không nhấn)")
-                    time.sleep(1)  # Tránh in nhiều lần
-
-                # Cập nhật trạng thái cuối cùng
-                last_state = current_state
-
-                # Ngủ một chút để giảm tải CPU
-                time.sleep(0.05)  # Poll mỗi 50ms
-
-            except Exception as e:
-                print(f"[ERROR] Lỗi khi theo dõi nút bấm: {e}")
-                time.sleep(0.1)
-
-    def cleanup(self):
-        """Giải phóng tài nguyên GPIO khi kết thúc"""
-        self.running = False
-        time.sleep(0.2)  # Chờ thread dừng
-
-        if LGPIO_AVAILABLE and self.chip is not None:
-            try:
-                lgpio.gpio_free(self.chip, self.button_pin)
-                lgpio.gpiochip_close(self.chip)
-                print("[INFO] Đã giải phóng tài nguyên GPIO")
-            except Exception as e:
-                print(f"[ERROR] Lỗi khi giải phóng tài nguyên: {e}")
-
-
-# Chạy test nếu script được chạy trực tiếp
 if __name__ == "__main__":
-    print("=== Kiểm tra nút bấm với lgpio cho Raspberry Pi 5 ===")
-    print("Nhấn nút kết nối với GPIO 17 để kiểm tra")
-    print("Nhấn Ctrl+C để thoát")
-
-    button_test = ButtonTest()
+    print("=== Kiểm tra đơn giản trạng thái GPIO ===")
 
     try:
-        # Giữ script chạy để tiếp tục theo dõi nút bấm
+        # Mở kết nối GPIO
+        chip = lgpio.gpiochip_open(0)
+
+        # Cấu hình chân là input
+        lgpio.gpio_claim_input(chip, BUTTON_PIN)
+        print(f"[INFO] Đã cấu hình GPIO {BUTTON_PIN} là input")
+
+        # Thử kích hoạt pull-up nội bộ (có thể không hoạt động trên tất cả các phiên bản lgpio)
+        try:
+            # Cấu hình 2 là BIAS_PULL_UP trên một số phiên bản (không phải tất cả)
+            lgpio.gpio_claim_input(chip, BUTTON_PIN, 2)
+            print("[INFO] Đã thử kích hoạt pull-up nội bộ (không đảm bảo hoạt động)")
+        except:
+            print("[INFO] Không thể kích hoạt pull-up nội bộ - cần điện trở kéo lên bên ngoài")
+
+        print("\nĐang đọc trạng thái GPIO. Nhấn Ctrl+C để thoát.\n")
+        print("Trạng thái 0 = LOW (nút được nhấn)")
+        print("Trạng thái 1 = HIGH (nút không được nhấn)")
+        print("-" * 50)
+
+        counter = 0
         while True:
+            # Đọc trạng thái GPIO
+            state = lgpio.gpio_read(chip, BUTTON_PIN)
+
+            # In kết quả mỗi giây
+            print(f"GPIO {BUTTON_PIN} = {state} {'(NHẤN)' if state == 0 else '(KHÔNG NHẤN)'}")
+
+            # In một thông báo gợi ý sau mỗi 5 lần đọc
+            counter += 1
+            if counter % 5 == 0:
+                print("\nNếu luôn thấy 0 (NHẤN): Chân GPIO đang được kéo xuống GND")
+                print("Nếu luôn thấy 1 (KHÔNG NHẤN): Chân GPIO đang được kéo lên với pull-up")
+                print("Nếu thay đổi giữa 0 và 1 khi nhấn: Kết nối đúng!")
+                print("-" * 50)
+
             time.sleep(1)
 
     except KeyboardInterrupt:
-        print("\nKiểm tra kết thúc bởi người dùng")
+        print("\nKiểm tra kết thúc.")
     finally:
-        button_test.cleanup()
+        if 'chip' in locals():
+            try:
+                lgpio.gpio_free(chip, BUTTON_PIN)
+                lgpio.gpiochip_close(chip)
+                print("[INFO] Đã giải phóng tài nguyên GPIO")
+            except:
+                pass
