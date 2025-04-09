@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# lgpio_button_test.py - Script kiểm tra nút bấm đơn giản cho Raspberry Pi 5 với lgpio
-# Lưu ý: Raspberry Pi 5 với Bookworm chỉ hỗ trợ lgpio, không hỗ trợ RPi.GPIO
+# fixed_lgpio_button_test.py - Script kiểm tra nút bấm đã sửa cho Raspberry Pi 5 với lgpio
 
 import time
 import sys
@@ -36,11 +35,12 @@ class ButtonTest:
             # Mở GPIO chip
             self.chip = lgpio.gpiochip_open(0)
 
-            # Cấu hình chân GPIO là input
-            # Đối với Raspberry Pi 5 với lgpio, bạn phải định nghĩa flags để kích hoạt pull-up
-            # BIAS_PULL_UP = 2 trong lgpio
-            lgpio.gpio_claim_input(self.chip, self.button_pin, lgpio.SET_BIAS_PULL_UP)
-            print(f"[INFO] Đã thiết lập nút bấm ở chân {self.button_pin} với điện trở kéo lên")
+            # Cấu hình chân GPIO là input (không cần flags)
+            # Lưu ý: lgpio không hỗ trợ SET_BIAS_PULL_UP như vậy
+            # Đối với Raspberry Pi 5 với lgpio, chúng ta sẽ cấu hình đầu vào cơ bản
+            lgpio.gpio_claim_input(self.chip, self.button_pin)
+            print(f"[INFO] Đã thiết lập nút bấm ở chân {self.button_pin}")
+            print("[INFO] Với lgpio, cần đảm bảo có điện trở kéo lên vật lý được kết nối với nút")
 
             # Bắt đầu polling thread để theo dõi nút
             self.monitoring_thread = threading.Thread(target=self.monitor_button, daemon=True)
@@ -72,6 +72,11 @@ class ButtonTest:
                 # Phát hiện thay đổi trạng thái từ 0->1 (nút được nhả ra)
                 elif last_state == 0 and current_state == 1:
                     print(f"[INFO] Nút bấm được nhả ra ở chân {self.button_pin}")
+
+                # In trạng thái nút mỗi 2 giây (để debug)
+                if int(time.time()) % 2 == 0:
+                    print(f"[DEBUG] Trạng thái nút bấm: {current_state} (0=nhấn, 1=không nhấn)")
+                    time.sleep(1)  # Tránh in nhiều lần
 
                 # Cập nhật trạng thái cuối cùng
                 last_state = current_state
@@ -109,10 +114,6 @@ if __name__ == "__main__":
         # Giữ script chạy để tiếp tục theo dõi nút bấm
         while True:
             time.sleep(1)
-            # In thông báo mỗi 5 giây để biết script vẫn đang chạy
-            if int(time.time()) % 5 == 0:
-                print("[INFO] Script vẫn đang chạy... Nhấn nút để test hoặc Ctrl+C để thoát")
-                time.sleep(1)  # Tránh in nhiều lần
 
     except KeyboardInterrupt:
         print("\nKiểm tra kết thúc bởi người dùng")
