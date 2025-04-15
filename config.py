@@ -2,28 +2,46 @@
 """
 Configuration settings for the face recognition door system
 """
+# KHÔNG ĐƯỢC PHÉP THAY ĐỔI TRONG ĐÂY KHI KHÔNG CÓ SỰ ĐỒNG Ý CỦA NGƯỜI QUẢN TRỊ HỆ THỐNG
 
-# Cấu hình thiết bị và công ty
-COMPANY_ID = "08dd5d2d-d065-4a62-82fd-22eb4090c26c"  # ID của công ty triển khai thiết bị này
+########################################## Cấu hình thiết bị nhận diện ###########################################
+COMPANY_ID = "08dd7bd6-1a49-4f4d-8c76-780f0bcafdec"  # ID của công ty triển khai thiết bị này
 DEVICE_NAME = "Door-Main-Entrance"  # Tên của thiết bị này, có thể để trống
-GATE_ID = "b22f60f3-9c1b-4cfa-ba82-ff2e1dca3ba4"  # ID của cửa/gate trong hệ thống
+GATE_ID = "08dd7bf5-4156-4f57-8761-e2cae6a607b3"  # ID của cửa/gate trong hệ thống
 
+
+
+
+
+
+
+
+###################################################################################################################
+
+
+
+
+
+################################################ Cấu hình hệ thống ###############################################
 # Cấu hình backend
-API_BASE_URL = "https://smartaidoor-anh4b3dfb7e6hzdt.southeastasia-01.azurewebsites.net"  # Base URL for the backend API
+API_BASE_URL = "https://4ad8-42-115-92-223.ngrok-free.app"  # Base URL for the backend API
 API_TIMEOUT = 10  # API request timeout in seconds
 ENABLE_API_VERIFICATION = True  # Whether to verify employee access with the API
 LOG_ACCESS_TO_API = True  # Whether to log access events to the API
 
 # Cấu hình SignalR
-SIGNALR_HUB_URL = "https://smartaidoor-anh4b3dfb7e6hzdt.southeastasia-01.azurewebsites.net"  # URL của ModelUpdateHub
+SIGNALR_HUB_URL = "https://4ad8-42-115-92-223.ngrok-free.app"  # URL của ModelUpdateHub
 ENABLE_MODEL_AUTO_UPDATE = True  # Tự động cập nhật model khi có model mới được triển khai
 
 # Đường dẫn đến file model đã train
 MODEL_PATH = "08dd4f05-be0e-4728-8211-6556cee1af82_model.pkl"
 MODELS_DIRECTORY = "models"  # Thư mục lưu trữ các file model
 
-# Danh sách ID được phép mở cửa
-AUTHORIZED_IDS = ["0fc203fa-d40b-47b7-8e7f-68ab67ec798d", "d6a583e1-4e2e-4e4f-8970-6ac697737346"]
+# RabbitMQ configuration
+RABBITMQ_HOSTNAME = "localhost"
+RABBITMQ_PORT = 5672
+RABBITMQ_USERNAME = "admin"
+RABBITMQ_PASSWORD = "admin123"
 
 # Cấu hình chân GPIO
 MOTOR_PIN_A1A = 14
@@ -46,3 +64,4 @@ SHOW_WINDOW = True
 
 # Hiển thị cả cửa vào và cửa ra
 DUAL_CAMERA_MODE = False  # Bật chế độ 2 camera (vào/ra)
+################################################################################################################

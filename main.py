@@ -6,10 +6,13 @@ import cv2
 import os
 import platform
 import threading
+import pika
+from pika.exceptions import AMQPConnectionError, ChannelClosedByBroker, ConnectionClosedByBroker
 import numpy as np
 import queue
 from concurrent.futures import ThreadPoolExecutor
 from button_controller import ButtonController
+from rabbitmq_listener import RabbitMQListener
 
 # Check system environment
 IS_RASPBERRY_PI = platform.system() == "Linux" and platform.machine().startswith(("arm", "aarch"))
@@ -22,7 +25,6 @@ from door_controller import DoorController
 from ui_helper import UIHelper
 from api_service import create_api_service_from_config, APIResponse
 from access_logger import AccessLogger, AccessLogType
-from signalr_client import SignalRClient
 import config
 
 class FaceRecognitionDoorSystem:
@@ -141,12 +143,22 @@ class FaceRecognitionDoorSystem:
         self.api_throttle_interval = 0.5  # seconds between API calls
 
         # Initialize SignalR client for model updates
-        if hasattr(config, 'ENABLE_MODEL_AUTO_UPDATE') and config.ENABLE_MODEL_AUTO_UPDATE:
-            self.signalr_client = SignalRClient()
-            self.signalr_client.start(model_update_callback=self.on_model_update)
-            print("[INFO] SignalR client started for model updates")
+        # if hasattr(config, 'ENABLE_MODEL_AUTO_UPDATE') and config.ENABLE_MODEL_AUTO_UPDATE:
+        #    self.signalr_client = SignalRClient()
+        #    self.signalr_client.start(model_update_callback=self.on_model_update)
+        #    print("[INFO] SignalR client started for model updates")
+        #else:
+        #    self.signalr_client = None
+        #    print("[INFO] Model auto-update is disabled")
+
+        if getattr(config, 'ENABLE_MODEL_AUTO_UPDATE', True):
+            exchange_name = "model.deployment.exchange"  # Exchange mà publisher sử dụng
+            exchange_type = "fanout"  # Có thể đổi thành "topic" nếu cần routing key
+            self.rabbitmq_listener = RabbitMQListener(exchange_name, exchange_type, self.on_model_update)
+            self.rabbitmq_listener.start()
+            print("[INFO] RabbitMQ listener started for model updates")
         else:
-            self.signalr_client = None
+            self.rabbitmq_listener = None
             print("[INFO] Model auto-update is disabled")
 
         print("[INFO] Face recognition system initialized")
@@ -298,49 +310,30 @@ class FaceRecognitionDoorSystem:
 
     def on_model_update(self, model_path):
         """
-        Callback khi model được cập nhật từ SignalR
-
-        Args:
-            model_path: Đường dẫn đến file model mới
+        Callback để cập nhật model khi nhận được thông báo deploy từ RabbitMQ.
+        model_path được xây dựng dựa trên ModelId được nhận từ message.
         """
         try:
             print(f"[INFO] Received model update notification: {model_path}")
 
-            # Xác nhận model_path hợp lệ
             if not os.path.exists(model_path):
                 print(f"[ERROR] Model file not found at: {model_path}")
                 return False
 
-            # Tải model mới
+            # Tải model mới qua face recognizer (giả sử face_recognizer có phương thức load_employee_db)
             success = self.face_recognizer.load_employee_db(model_path)
             if success:
-                print(f"[INFO] Model successfully updated to: {model_path}")
-
-                # Lấy tên file từ đường dẫn đầy đủ
-                model_filename = os.path.basename(model_path)
-
-                # Cập nhật MODEL_PATH trong config runtime
-                config.MODEL_PATH = model_filename
-                print(f"[INFO] Updated runtime MODEL_PATH to: {model_filename}")
-
-                # Xóa file trigger nếu tồn tại (dọn dẹp sau khi đã xử lý)
-                trigger_dir = config.MODELS_DIRECTORY if config.MODELS_DIRECTORY else "."
-                trigger_path = os.path.join(trigger_dir, "model_updated.trigger")
-
-                if os.path.exists(trigger_path):
-                    try:
-                        os.remove(trigger_path)
-                        print(f"[INFO] Removed model update trigger file: {trigger_path}")
-                    except Exception as e:
-                        print(f"[WARNING] Could not remove trigger file: {e}")
-
+                print(f"[INFO] Model updated successfully: {model_path}")
+                # Cập nhật runtime config (chỉ lấy tên file)
+                config.MODEL_PATH = os.path.basename(model_path)
+                print(f"[INFO] Updated runtime MODEL_PATH to: {config.MODEL_PATH}")
                 return True
             else:
-                print(f"[ERROR] Failed to load updated model from: {model_path}")
+                print(f"[ERROR] Failed to load model from: {model_path}")
                 return False
 
         except Exception as e:
-            print(f"[ERROR] Error handling model update: {e}")
+            print(f"[ERROR] Error in model update callback: {e}")
             return False
 
     def api_worker(self):
@@ -909,12 +902,14 @@ class FaceRecognitionDoorSystem:
             print(f"[WARNING] Error stopping API worker threads: {e}")
 
         # Stop SignalR client
-        try:
-            if hasattr(self, 'signalr_client') and self.signalr_client:
-                self.signalr_client.stop()
-                print("[INFO] SignalR client stopped")
-        except Exception as e:
-            print(f"[WARNING] Error stopping SignalR client: {e}")
+        #try:
+        #    if hasattr(self, 'signalr_client') and self.signalr_client:
+        #        self.signalr_client.stop()
+        #        print("[INFO] SignalR client stopped")
+        #except Exception as e:
+        #    print(f"[WARNING] Error stopping SignalR client: {e}")
+        if self.rabbitmq_listener:
+            self.rabbitmq_listener.stop()
 
         # Log system shutdown
         try:
