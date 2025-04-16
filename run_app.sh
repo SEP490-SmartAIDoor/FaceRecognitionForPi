@@ -1,18 +1,19 @@
 #!/bin/bash
-# Chuyển đến thư mục chứa dự án
-cd /home/pi/FaceRecognitionForPi || exit
 
-echo "Current directory: $(pwd)"
-echo "Listing files:"
-ls -la
+# Di chuyển đến thư mục chứa script
+cd "$(dirname "$0")"
 
-# Kích hoạt virtual environment
-echo "Activating virtual environment..."
-source venv_new/bin/activate
+# Kiểm tra và kích hoạt virtualenv
+if [ -f "venv_new/bin/activate" ]; then
+    source venv_new/bin/activate
+else
+    echo "[ERROR] Virtual environment not found at venv_new/"
+    exit 1
+fi
 
-# Kiểm tra xem python hiện tại là của virtual env không
-echo "Using Python at: $(which python)"
-python --version
+# In đường dẫn python đang dùng (debug)
+echo "[INFO] Using Python: $(which python)"
 
 # Chạy ứng dụng
-python main.py
+./venv_new/bin/python main.py
+
