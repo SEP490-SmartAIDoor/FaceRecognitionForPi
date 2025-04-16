@@ -26,8 +26,10 @@ class SimpleFaceRecognizer:
             with open(pickle_path, "rb") as f:
                 self.employee_db = pickle.load(f)
             print(f"Đã tải thành công database với {len(self.employee_db)} khuôn mặt")
+            return True
         except Exception as e:
             print("Không load được database embedding:", e)
+            return False
 
     def recognize(self, face_image):
         """

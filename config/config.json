@@ -1,0 +1,8 @@
+{
+    "COMPANY_ID": "08dd7bd6-1a49-4f4d-8c76-780f0bcafdec",
+    "DEVICE_NAME": "Door-Main-Entrance",
+    "GATE_ID": "08dd7bf5-4156-4f57-8761-e2cae6a607b3",
+    "_comment_vi": "Ban khong the dieu chinh file nay neu khong co quyen admin.",
+    "_comment_en": "You cannot change this configuration without admin rights.",
+    "MODEL_PATH": "1d6c00d9-580e-4a66-b360-8e1fcff343c1_model.pkl"
+}

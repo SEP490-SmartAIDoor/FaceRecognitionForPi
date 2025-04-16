@@ -3,7 +3,7 @@ import json
 import threading
 import time
 import logging
-import config
+from config_loader import Config as config
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)

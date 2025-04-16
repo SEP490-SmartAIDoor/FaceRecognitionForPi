@@ -1,9 +1,11 @@
 # api_service.py
-import requests
-import time
-from dataclasses import dataclass
+import os
 from enum import IntEnum
-from typing import Optional, Dict, Any, List, Union
+from typing import List
+
+import requests
+
+from config_loader import Config as config
 
 
 class EmployeeStatus(IntEnum):
@@ -171,6 +173,35 @@ class APIService:
         except Exception as e:
             return APIResponse(False, None, f"Error: {str(e)}")
 
+    def download_model(self, model_id):
+        """
+        Download model from API using the given model_id.
+        Returns a tuple (success, file_path, message).
+        """
+        try:
+            url = f"{self.base_url}/api/models/download/{model_id}"
+            print(f"[DEBUG] Downloading model from {url}")
+            response = requests.get(url, headers=self.headers, timeout=self.timeout)
+            if response.status_code == 200:
+                # Xác định file name theo convention: model_id + '_model.pkl'
+                file_name = f"{model_id}_model.pkl"
+                # Đảm bảo thư mục models tồn tại
+                if not os.path.exists(config.MODELS_DIRECTORY):
+                    os.makedirs(config.MODELS_DIRECTORY)
+                file_path = os.path.join(config.MODELS_DIRECTORY, file_name)
+                # Lưu file model tải về
+                with open(file_path, 'wb') as f:
+                    f.write(response.content)
+                print(f"[INFO] Model downloaded and saved to: {file_path}")
+                return True, file_path, f"Model downloaded successfully."
+            else:
+                error_msg = f"HTTP Error: {response.status_code}"
+                print(f"[ERROR] {error_msg}")
+                return False, None, error_msg
+        except Exception as e:
+            error_msg = f"Exception occurred: {str(e)}"
+            print(f"[ERROR] {error_msg}")
+            return False, None, error_msg
 
 def create_api_service_from_config(config):
     """

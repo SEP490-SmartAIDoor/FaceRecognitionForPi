@@ -4,41 +4,22 @@ Configuration settings for the face recognition door system
 """
 # KHÔNG ĐƯỢC PHÉP THAY ĐỔI TRONG ĐÂY KHI KHÔNG CÓ SỰ ĐỒNG Ý CỦA NGƯỜI QUẢN TRỊ HỆ THỐNG
 
-########################################## Cấu hình thiết bị nhận diện ###########################################
-COMPANY_ID = "08dd7bd6-1a49-4f4d-8c76-780f0bcafdec"  # ID của công ty triển khai thiết bị này
-DEVICE_NAME = "Door-Main-Entrance"  # Tên của thiết bị này, có thể để trống
-GATE_ID = "08dd7bf5-4156-4f57-8761-e2cae6a607b3"  # ID của cửa/gate trong hệ thống
-
-
-
-
-
-
-
-
-###################################################################################################################
-
-
-
-
-
 ################################################ Cấu hình hệ thống ###############################################
 # Cấu hình backend
-API_BASE_URL = "https://4ad8-42-115-92-223.ngrok-free.app"  # Base URL for the backend API
+API_BASE_URL = "https://smartaidoor.pro.vn"  # Base URL for the backend API
 API_TIMEOUT = 10  # API request timeout in seconds
 ENABLE_API_VERIFICATION = True  # Whether to verify employee access with the API
 LOG_ACCESS_TO_API = True  # Whether to log access events to the API
 
 # Cấu hình SignalR
-SIGNALR_HUB_URL = "https://4ad8-42-115-92-223.ngrok-free.app"  # URL của ModelUpdateHub
+SIGNALR_HUB_URL = "https://smartaidoor.pro.vn"  # URL của ModelUpdateHub
 ENABLE_MODEL_AUTO_UPDATE = True  # Tự động cập nhật model khi có model mới được triển khai
 
 # Đường dẫn đến file model đã train
-MODEL_PATH = "08dd4f05-be0e-4728-8211-6556cee1af82_model.pkl"
 MODELS_DIRECTORY = "models"  # Thư mục lưu trữ các file model
 
 # RabbitMQ configuration
-RABBITMQ_HOSTNAME = "localhost"
+RABBITMQ_HOSTNAME = "https://smartaidoor.pro.vn"  # RabbitMQ server hostname
 RABBITMQ_PORT = 5672
 RABBITMQ_USERNAME = "admin"
 RABBITMQ_PASSWORD = "admin123"

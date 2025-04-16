@@ -1,16 +1,16 @@
-import time
-import signal
-import sys
 import atexit
-import cv2
 import os
 import platform
-import threading
-import pika
-from pika.exceptions import AMQPConnectionError, ChannelClosedByBroker, ConnectionClosedByBroker
-import numpy as np
 import queue
+import signal
+import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+
+import cv2
+import numpy as np
+
 from button_controller import ButtonController
 from rabbitmq_listener import RabbitMQListener
 
@@ -23,9 +23,9 @@ print(f"[INFO] Raspberry Pi detected: {IS_RASPBERRY_PI}")
 from face_recognizer import SimpleFaceRecognizer
 from door_controller import DoorController
 from ui_helper import UIHelper
-from api_service import create_api_service_from_config, APIResponse
+from api_service import create_api_service_from_config
 from access_logger import AccessLogger, AccessLogType
-import config
+from config_loader import Config
 
 class FaceRecognitionDoorSystem:
     def __init__(self):
@@ -38,11 +38,11 @@ class FaceRecognitionDoorSystem:
         self.init_cameras()
 
         # Initialize face recognizer
-        self.face_recognizer = SimpleFaceRecognizer(threshold=config.RECOGNITION_THRESHOLD)
+        self.face_recognizer = SimpleFaceRecognizer(threshold=Config.RECOGNITION_THRESHOLD)
 
         # Load model theo đường dẫn trong config
         try:
-            model_path = os.path.join(config.MODELS_DIRECTORY, config.MODEL_PATH)
+            model_path = os.path.join(Config.MODELS_DIRECTORY, Config.MODEL_PATH)
             if os.path.exists(model_path):
                 self.face_recognizer.load_employee_db(model_path)
                 print(f"[INFO] Loaded model from: {model_path}")
@@ -55,7 +55,7 @@ class FaceRecognitionDoorSystem:
             self._load_latest_model()
 
         # Kiểm tra xem có file trigger báo hiệu model mới không
-        trigger_dir = config.MODELS_DIRECTORY if config.MODELS_DIRECTORY else "."
+        trigger_dir = Config.MODELS_DIRECTORY if Config.MODELS_DIRECTORY else "."
         trigger_path = os.path.join(trigger_dir, "model_updated.trigger")
 
         if os.path.exists(trigger_path):
@@ -71,7 +71,7 @@ class FaceRecognitionDoorSystem:
                     print(f"[INFO] Found model update trigger with model: {model_filename}")
 
                     # Tạo đường dẫn đầy đủ cho model
-                    model_full_path = os.path.join(config.MODELS_DIRECTORY, model_filename)
+                    model_full_path = os.path.join(Config.MODELS_DIRECTORY, model_filename)
 
                     # Kiểm tra xem file model có tồn tại không
                     if os.path.exists(model_full_path):
@@ -79,7 +79,7 @@ class FaceRecognitionDoorSystem:
                         if self.face_recognizer.load_employee_db(model_full_path):
                             print(f"[INFO] Successfully loaded model from trigger: {model_full_path}")
                             # Cập nhật MODEL_PATH trong config runtime
-                            config.MODEL_PATH = model_filename
+                            Config.MODEL_PATH = model_filename
                         else:
                             print(f"[WARNING] Failed to load model from trigger: {model_full_path}")
 
@@ -97,34 +97,34 @@ class FaceRecognitionDoorSystem:
 
         # Initialize door controller
         self.door_controller = DoorController(
-            pin_a1a=config.MOTOR_PIN_A1A,
-            pin_a2b=config.MOTOR_PIN_A2B,
-            open_duration=getattr(config, 'DOOR_OPEN_DURATION', 10.0),  # Sử dụng từ config hoặc mặc định 10 giây
-            motor_run_time=getattr(config, 'MOTOR_RUN_TIME', 2.0)  # Thêm tham số mới, mặc định 2 giây
+            pin_a1a=Config.MOTOR_PIN_A1A,
+            pin_a2b=Config.MOTOR_PIN_A2B,
+            open_duration=getattr(Config, 'DOOR_OPEN_DURATION', 10.0),  # Sử dụng từ config hoặc mặc định 10 giây
+            motor_run_time=getattr(Config, 'MOTOR_RUN_TIME', 2.0)  # Thêm tham số mới, mặc định 2 giây
         )
 
         self.button_controller = ButtonController(
-            button_pin=getattr(config, 'BUTTON_PIN', 17),  # Lấy từ config hoặc dùng mặc định 17
+            button_pin=getattr(Config, 'BUTTON_PIN', 17),  # Lấy từ config hoặc dùng mặc định 17
             door_controller=self.door_controller
         )
         print("[INFO] Button controller initialized")
 
         # Initialize UI helper for entry and exit cameras
-        self.entry_ui_helper = UIHelper(max_frames=config.MAX_STABLE_FRAMES, camera_type="ENTRY")
-        self.exit_ui_helper = UIHelper(max_frames=config.MAX_STABLE_FRAMES, camera_type="EXIT")
+        self.entry_ui_helper = UIHelper(max_frames=Config.MAX_STABLE_FRAMES, camera_type="ENTRY")
+        self.exit_ui_helper = UIHelper(max_frames=Config.MAX_STABLE_FRAMES, camera_type="EXIT")
 
         # Initialize API service if enabled
         self.api_service = None
-        if hasattr(config, 'ENABLE_API_VERIFICATION') and config.ENABLE_API_VERIFICATION:
-            self.api_service = create_api_service_from_config(config)
-            print(f"[INFO] API service initialized with URL: {config.API_BASE_URL}")
+        if hasattr(Config, 'ENABLE_API_VERIFICATION') and Config.ENABLE_API_VERIFICATION:
+            self.api_service = create_api_service_from_config(Config)
+            print(f"[INFO] API service initialized with URL: {Config.API_BASE_URL}")
         else:
             print("[INFO] API verification is disabled")
 
         # Initialize access logger
         self.access_logger = AccessLogger(
             api_service=self.api_service,
-            log_to_api=getattr(config, 'LOG_ACCESS_TO_API', False)
+            log_to_api=getattr(Config, 'LOG_ACCESS_TO_API', False)
         )
 
         # Set up employee information cache
@@ -143,7 +143,7 @@ class FaceRecognitionDoorSystem:
         self.api_throttle_interval = 0.5  # seconds between API calls
 
         # Initialize SignalR client for model updates
-        # if hasattr(config, 'ENABLE_MODEL_AUTO_UPDATE') and config.ENABLE_MODEL_AUTO_UPDATE:
+        # if hasattr(config, 'ENABLE_MODEL_AUTO_UPDATE') and Config.ENABLE_MODEL_AUTO_UPDATE:
         #    self.signalr_client = SignalRClient()
         #    self.signalr_client.start(model_update_callback=self.on_model_update)
         #    print("[INFO] SignalR client started for model updates")
@@ -151,7 +151,7 @@ class FaceRecognitionDoorSystem:
         #    self.signalr_client = None
         #    print("[INFO] Model auto-update is disabled")
 
-        if getattr(config, 'ENABLE_MODEL_AUTO_UPDATE', True):
+        if getattr(Config, 'ENABLE_MODEL_AUTO_UPDATE', True):
             exchange_name = "model.deployment.exchange"  # Exchange mà publisher sử dụng
             exchange_type = "fanout"  # Có thể đổi thành "topic" nếu cần routing key
             self.rabbitmq_listener = RabbitMQListener(exchange_name, exchange_type, self.on_model_update)
@@ -173,17 +173,17 @@ class FaceRecognitionDoorSystem:
                     # Initialize the first camera (entry)
                     self.picam2_entry = Picamera2(0)  # Camera/Disp 1 for entry
                     camera_config = self.picam2_entry.create_preview_configuration(
-                        main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)})
+                        main={"size": (Config.CAMERA_WIDTH, Config.CAMERA_HEIGHT)})
                     self.picam2_entry.configure(camera_config)
                     self.picam2_entry.start()
                     print("[INFO] Entry camera initialized using libcamera")
 
                     # Initialize the second camera (exit) if DUAL_CAMERA_MODE is enabled
-                    if hasattr(config, 'DUAL_CAMERA_MODE') and config.DUAL_CAMERA_MODE:
+                    if hasattr(Config, 'DUAL_CAMERA_MODE') and Config.DUAL_CAMERA_MODE:
                         try:
                             self.picam2_exit = Picamera2(1)  # Camera/Disp 2 for exit
                             camera_config = self.picam2_exit.create_preview_configuration(
-                                main={"size": (config.CAMERA_WIDTH, config.CAMERA_HEIGHT)})
+                                main={"size": (Config.CAMERA_WIDTH, Config.CAMERA_HEIGHT)})
                             self.picam2_exit.configure(camera_config)
                             self.picam2_exit.start()
                             print("[INFO] Exit camera initialized using libcamera")
@@ -195,17 +195,17 @@ class FaceRecognitionDoorSystem:
                     # Fall back to OpenCV
                     self.entry_camera = cv2.VideoCapture(0)
                     if self.entry_camera.isOpened():
-                        self.entry_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                        self.entry_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                        self.entry_camera.set(cv2.CAP_PROP_FRAME_WIDTH, Config.CAMERA_WIDTH)
+                        self.entry_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, Config.CAMERA_HEIGHT)
                         print("[INFO] Entry camera initialized using OpenCV")
 
                     # Initialize exit camera if DUAL_CAMERA_MODE is enabled
-                    if hasattr(config, 'DUAL_CAMERA_MODE') and config.DUAL_CAMERA_MODE:
+                    if hasattr(Config, 'DUAL_CAMERA_MODE') and Config.DUAL_CAMERA_MODE:
                         try:
                             self.exit_camera = cv2.VideoCapture(1)
                             if self.exit_camera.isOpened():
-                                self.exit_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                                self.exit_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                                self.exit_camera.set(cv2.CAP_PROP_FRAME_WIDTH, Config.CAMERA_WIDTH)
+                                self.exit_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, Config.CAMERA_HEIGHT)
                                 print("[INFO] Exit camera initialized using OpenCV")
                             else:
                                 print("[WARNING] Exit camera could not be opened")
@@ -217,20 +217,20 @@ class FaceRecognitionDoorSystem:
                 # Regular OpenCV camera for non-Pi platforms
                 self.entry_camera = cv2.VideoCapture(0)
                 if self.entry_camera.isOpened():
-                    self.entry_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                    self.entry_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                    self.entry_camera.set(cv2.CAP_PROP_FRAME_WIDTH, Config.CAMERA_WIDTH)
+                    self.entry_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, Config.CAMERA_HEIGHT)
                     print("[INFO] Entry camera initialized using OpenCV")
                 else:
                     print("[WARNING] Entry camera could not be opened")
                     self.entry_camera = None
 
                 # Initialize exit camera if DUAL_CAMERA_MODE is enabled
-                if hasattr(config, 'DUAL_CAMERA_MODE') and config.DUAL_CAMERA_MODE:
+                if hasattr(Config, 'DUAL_CAMERA_MODE') and Config.DUAL_CAMERA_MODE:
                     try:
                         self.exit_camera = cv2.VideoCapture(1)
                         if self.exit_camera.isOpened():
-                            self.exit_camera.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-                            self.exit_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+                            self.exit_camera.set(cv2.CAP_PROP_FRAME_WIDTH, Config.CAMERA_WIDTH)
+                            self.exit_camera.set(cv2.CAP_PROP_FRAME_HEIGHT, Config.CAMERA_HEIGHT)
                             print("[INFO] Exit camera initialized using OpenCV")
                         else:
                             print("[WARNING] Exit camera could not be opened")
@@ -246,7 +246,7 @@ class FaceRecognitionDoorSystem:
     def _load_latest_model(self):
         """
         Tìm và tải model mới nhất trong thư mục models.
-        Ưu tiên tải model được chỉ định trong config.MODEL_PATH trước,
+        Ưu tiên tải model được chỉ định trong Config.MODEL_PATH trước,
         nếu không tìm thấy sẽ tải model mới nhất theo thời gian sửa đổi.
 
         Returns:
@@ -254,51 +254,51 @@ class FaceRecognitionDoorSystem:
         """
         try:
             # Đảm bảo thư mục models tồn tại
-            if not os.path.exists(config.MODELS_DIRECTORY):
-                os.makedirs(config.MODELS_DIRECTORY)
-                print(f"[INFO] Created models directory: {config.MODELS_DIRECTORY}")
+            if not os.path.exists(Config.MODELS_DIRECTORY):
+                os.makedirs(Config.MODELS_DIRECTORY)
+                print(f"[INFO] Created models directory: {Config.MODELS_DIRECTORY}")
                 return False
 
             # Ưu tiên tải model từ MODEL_PATH trong config
-            if config.MODEL_PATH:
+            if Config.MODEL_PATH:
                 # Tạo đường dẫn đầy đủ cho model
-                model_full_path = os.path.join(config.MODELS_DIRECTORY, config.MODEL_PATH)
+                model_full_path = os.path.join(Config.MODELS_DIRECTORY, Config.MODEL_PATH)
 
                 # Kiểm tra xem file model có tồn tại không
                 if os.path.exists(model_full_path):
                     # Tải model
                     success = self.face_recognizer.load_employee_db(model_full_path)
                     if success:
-                        print(f"[INFO] Successfully loaded model from config.MODEL_PATH: {model_full_path}")
+                        print(f"[INFO] Successfully loaded model from Config.MODEL_PATH: {model_full_path}")
                         return True
                     else:
-                        print(f"[WARNING] Failed to load model from config.MODEL_PATH: {model_full_path}")
+                        print(f"[WARNING] Failed to load model from Config.MODEL_PATH: {model_full_path}")
                 else:
-                    print(f"[WARNING] Model specified in config.MODEL_PATH not found: {model_full_path}")
+                    print(f"[WARNING] Model specified in Config.MODEL_PATH not found: {model_full_path}")
 
             # Nếu không tìm thấy hoặc không tải được model từ MODEL_PATH,
             # tìm model mới nhất theo thời gian sửa đổi
             print("[INFO] Searching for the latest model by modification time...")
-            model_files = [f for f in os.listdir(config.MODELS_DIRECTORY) if f.endswith('_model.pkl')]
+            model_files = [f for f in os.listdir(Config.MODELS_DIRECTORY) if f.endswith('_model.pkl')]
 
             if not model_files:
                 print("[WARNING] No model files found in models directory")
                 return False
 
             # Sắp xếp theo thời gian sửa đổi gần nhất
-            model_files.sort(key=lambda x: os.path.getmtime(os.path.join(config.MODELS_DIRECTORY, x)), reverse=True)
+            model_files.sort(key=lambda x: os.path.getmtime(os.path.join(Config.MODELS_DIRECTORY, x)), reverse=True)
 
             # Lấy file mới nhất
             latest_model = model_files[0]
-            model_path = os.path.join(config.MODELS_DIRECTORY, latest_model)
+            model_path = os.path.join(Config.MODELS_DIRECTORY, latest_model)
 
             # Tải model
             success = self.face_recognizer.load_employee_db(model_path)
             if success:
                 print(f"[INFO] Loaded latest model by modification time: {model_path}")
-                # Cập nhật cấu hình runtime (nhưng không ghi vào file config.py)
-                config.MODEL_PATH = latest_model
-                print(f"[INFO] Updated runtime config.MODEL_PATH to: {latest_model}")
+                # Cập nhật cấu hình runtime (nhưng không ghi vào file Config.py)
+                Config.MODEL_PATH = latest_model
+                print(f"[INFO] Updated runtime Config.MODEL_PATH to: {latest_model}")
                 return True
             else:
                 print(f"[ERROR] Failed to load latest model: {model_path}")
@@ -311,22 +311,47 @@ class FaceRecognitionDoorSystem:
     def on_model_update(self, model_path):
         """
         Callback để cập nhật model khi nhận được thông báo deploy từ RabbitMQ.
-        model_path được xây dựng dựa trên ModelId được nhận từ message.
+        Nếu file model không tồn tại, sẽ fetch model từ API.
+        Sau khi load model thành công, cập nhật MODEL_PATH vào file config.json.
         """
         try:
             print(f"[INFO] Received model update notification: {model_path}")
 
+            # Nếu file model không tồn tại, gọi API để tải model về
             if not os.path.exists(model_path):
-                print(f"[ERROR] Model file not found at: {model_path}")
-                return False
+                print(f"[INFO] Model file not found locally, attempting to download from API.")
 
-            # Tải model mới qua face recognizer (giả sử face_recognizer có phương thức load_employee_db)
+                # Giả sử model_path có định dạng: <models_directory>/<model_id>_model.pkl
+                model_file = os.path.basename(model_path)
+                # Lấy model_id từ tên file, ví dụ: "abc123_model.pkl" => model_id = "abc123"
+                model_id = model_file.replace("_model.pkl", "")
+
+                # Kiểm tra xem API service đã được khởi tạo hay chưa
+                if self.api_service:
+                    success, downloaded_path, message = self.api_service.download_model(model_id)
+                    if success:
+                        model_path = downloaded_path
+                        print(f"[INFO] Model downloaded successfully: {model_path}")
+                    else:
+                        print(f"[ERROR] Failed to download model: {message}")
+                        return False
+                else:
+                    print(f"[ERROR] API service is not initialized, cannot download model.")
+                    return False
+
+            # Sau khi đảm bảo file model tồn tại, tải model mới qua face recognizer
             success = self.face_recognizer.load_employee_db(model_path)
             if success:
                 print(f"[INFO] Model updated successfully: {model_path}")
-                # Cập nhật runtime config (chỉ lấy tên file)
-                config.MODEL_PATH = os.path.basename(model_path)
-                print(f"[INFO] Updated runtime MODEL_PATH to: {config.MODEL_PATH}")
+                # Cập nhật tên file model trong runtime config
+                new_model_path = os.path.basename(model_path)
+                Config.MODEL_PATH = new_model_path
+                print(f"[INFO] Updated runtime Config.MODEL_PATH to: {Config.MODEL_PATH}")
+
+                # Cập nhật MODEL_PATH vào file config.json
+                from config_loader import update_model_path  # Import hàm update_model_path
+                update_model_path(new_model_path)
+
                 return True
             else:
                 print(f"[ERROR] Failed to load model from: {model_path}")
@@ -363,7 +388,7 @@ class FaceRecognitionDoorSystem:
                     # Create a request object for the API
                     access_request = {
                         "employeeId": employee_id,
-                        "gateId": config.GATE_ID,
+                        "gateId": Config.GATE_ID,
                         "accessType": access_type
                     }
 
@@ -534,17 +559,17 @@ class FaceRecognitionDoorSystem:
                         status_message=status_message
                     )
 
-                    if is_authorized and self.entry_ui_helper.is_stable_detection(employee_id):
+                    if is_authorized:
                         # Check conditions to open door
                         current_time = time.time()
                         last_open_time = self.door_controller.get_last_open_time()
                         door_is_open = self.door_controller.is_door_open()
                         door_in_transition = self.door_controller.is_door_in_transition()
-                        min_interval_ok = (current_time - last_open_time) >= config.MIN_OPEN_INTERVAL
+                        min_interval_ok = (current_time - last_open_time) >= Config.MIN_OPEN_INTERVAL
 
                         print(f"[DEBUG] Door status - Open: {door_is_open}, In transition: {door_in_transition}")
                         print(
-                            f"[DEBUG] Last opened: {current_time - last_open_time:.1f}s ago, Min interval: {config.MIN_OPEN_INTERVAL}s")
+                            f"[DEBUG] Last opened: {current_time - last_open_time:.1f}s ago, Min interval: {Config.MIN_OPEN_INTERVAL}s")
 
                         # Chỉ mở cửa nếu:
                         # 1. Cửa không ở trạng thái mở
@@ -574,10 +599,9 @@ class FaceRecognitionDoorSystem:
                                 print(f"[INFO] Door is in transition state, cannot open/close now")
                             elif not min_interval_ok:
                                 time_since_last = current_time - last_open_time
-                                time_to_wait = config.MIN_OPEN_INTERVAL - time_since_last
+                                time_to_wait = Config.MIN_OPEN_INTERVAL - time_since_last
                                 print(f"[INFO] Must wait {time_to_wait:.1f}s more before opening door again")
-                    elif self.entry_ui_helper.is_stable_detection(
-                            employee_id) and not is_authorized and access_denied_reason:
+                    elif not is_authorized and access_denied_reason:
                         # Log denied access
                         self.access_logger.log_access(
                             employee_id=employee_id,
@@ -601,7 +625,7 @@ class FaceRecognitionDoorSystem:
         """Process frame from exit camera"""
         if frame is None:
             # Return a blank frame if the input is None
-            blank_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
+            blank_frame = np.zeros((Config.CAMERA_HEIGHT, Config.CAMERA_WIDTH, 3), dtype=np.uint8)
             return self.exit_ui_helper.draw_ui(blank_frame, self.door_controller.is_door_open())[0]
 
         # Create UI interface and get detection box position
@@ -652,13 +676,13 @@ class FaceRecognitionDoorSystem:
                     )
 
                     # Check if authorized and detection is stable
-                    if is_authorized and self.exit_ui_helper.is_stable_detection(employee_id):
+                    if is_authorized:
                         # Check conditions to open door
                         current_time = time.time()
                         last_open_time = self.door_controller.get_last_open_time()
 
                         if not self.door_controller.is_door_open() and (
-                                current_time - last_open_time) >= config.MIN_OPEN_INTERVAL:
+                                current_time - last_open_time) >= Config.MIN_OPEN_INTERVAL:
                             self.door_controller.open_door()
                             # Log successful exit
                             self.access_logger.log_access(
@@ -670,10 +694,9 @@ class FaceRecognitionDoorSystem:
                                 async_log=True  # Use async logging
                             )
                         elif self.door_controller.is_door_open() and (
-                                current_time - last_open_time) >= config.DOOR_OPEN_DURATION:
+                                current_time - last_open_time) >= Config.DOOR_OPEN_DURATION:
                             self.door_controller.close_door()
-                    elif self.exit_ui_helper.is_stable_detection(
-                            employee_id) and not is_authorized and access_denied_reason:
+                    elif not is_authorized and access_denied_reason:
                         # Log denied access
                         self.access_logger.log_access(
                             employee_id=employee_id,
@@ -749,7 +772,7 @@ class FaceRecognitionDoorSystem:
             exit_dummy_frame = None
 
             # Set up fullscreen window if SHOW_WINDOW = True
-            if config.SHOW_WINDOW or not IS_RASPBERRY_PI:
+            if Config.SHOW_WINDOW or not IS_RASPBERRY_PI:
                 # Create named windows
                 cv2.namedWindow('Entry Camera', cv2.WINDOW_NORMAL)
                 if (hasattr(self, 'exit_camera') and self.exit_camera is not None) or \
@@ -757,10 +780,10 @@ class FaceRecognitionDoorSystem:
                     cv2.namedWindow('Exit Camera', cv2.WINDOW_NORMAL)
 
                 # Set window size (can be adjusted as needed)
-                cv2.resizeWindow('Entry Camera', config.CAMERA_WIDTH, config.CAMERA_HEIGHT)
+                cv2.resizeWindow('Entry Camera', Config.CAMERA_WIDTH, Config.CAMERA_HEIGHT)
                 if (hasattr(self, 'exit_camera') and self.exit_camera is not None) or \
                         (hasattr(self, 'picam2_exit') and self.picam2_exit is not None):
-                    cv2.resizeWindow('Exit Camera', config.CAMERA_WIDTH, config.CAMERA_HEIGHT)
+                    cv2.resizeWindow('Exit Camera', Config.CAMERA_WIDTH, Config.CAMERA_HEIGHT)
 
                 print(f"[INFO] Display windows initialized")
 
@@ -770,8 +793,8 @@ class FaceRecognitionDoorSystem:
                 if entry_frame is None:
                     if entry_dummy_frame is None:
                         # Create dummy frame
-                        entry_dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
-                        cv2.putText(entry_dummy_frame, "Entry Camera not working", (50, config.CAMERA_HEIGHT // 2),
+                        entry_dummy_frame = np.zeros((Config.CAMERA_HEIGHT, Config.CAMERA_WIDTH, 3), dtype=np.uint8)
+                        cv2.putText(entry_dummy_frame, "Entry Camera not working", (50, Config.CAMERA_HEIGHT // 2),
                                     cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
                     entry_frame = entry_dummy_frame
 
@@ -788,8 +811,8 @@ class FaceRecognitionDoorSystem:
                     if exit_frame is None:
                         if exit_dummy_frame is None:
                             # Create dummy frame
-                            exit_dummy_frame = np.zeros((config.CAMERA_HEIGHT, config.CAMERA_WIDTH, 3), dtype=np.uint8)
-                            cv2.putText(exit_dummy_frame, "Exit Camera not working", (50, config.CAMERA_HEIGHT // 2),
+                            exit_dummy_frame = np.zeros((Config.CAMERA_HEIGHT, Config.CAMERA_WIDTH, 3), dtype=np.uint8)
+                            cv2.putText(exit_dummy_frame, "Exit Camera not working", (50, Config.CAMERA_HEIGHT // 2),
                                         cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
                         exit_frame = exit_dummy_frame
 
@@ -810,7 +833,7 @@ class FaceRecognitionDoorSystem:
                     last_fps_check = time.time()
 
                 # Display frames if SHOW_WINDOW = True or not on Raspberry Pi
-                if config.SHOW_WINDOW or not IS_RASPBERRY_PI:
+                if Config.SHOW_WINDOW or not IS_RASPBERRY_PI:
                     cv2.imshow('Entry Camera', processed_entry_frame)
                     if processed_exit_frame is not None:
                         cv2.imshow('Exit Camera', processed_exit_frame)
