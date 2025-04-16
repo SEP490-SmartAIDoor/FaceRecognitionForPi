@@ -30,9 +30,9 @@ MOTOR_PIN_A2B = 15
 OPEN_DOOR_BUTTON_PIN = 17
 
 # Door operation settings
-DOOR_OPEN_DURATION = 8.0  # Time to keep door open (seconds)
-MIN_OPEN_INTERVAL = 1.0   # Minimum time between door open operations
-MOTOR_RUN_TIME = 2.0      # Time to run the motor to open/close the door
+DOOR_OPEN_DURATION = 10.0  # Time to keep door open (seconds)
+MIN_OPEN_INTERVAL = 1.0 # Minimum time between door open operations
+MOTOR_RUN_TIME = 0.1      # Time to run the motor to open/close the door
 
 # Cấu hình camera
 CAMERA_WIDTH = 640
