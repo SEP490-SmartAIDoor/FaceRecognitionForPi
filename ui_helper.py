@@ -32,94 +32,86 @@ class UIHelper:
         self.last_update_time = time.time()
 
     def draw_ui(self, frame, door_open=False, name=None, confidence=0, access_status=None, status_message=None):
-        """
-        Vẽ UI lên frame với các yêu cầu:
-          - Không vẽ detection box và scan line.
-          - Vẽ trạng thái cửa ("DOOR CLOSED" hoặc "DOOR OPENED") nằm ở góc trái trên, bên ngoài khu vực chính.
-          - Bỏ nhãn "ENTRY CAMERA".
-          - Hiển thị tên người dùng (nếu nhận diện) bên dưới, nếu chưa nhận diện hiển thị "Đang kiểm tra..."
-        """
         height, width = frame.shape[:2]
         display_frame = frame.copy()
 
-        # --- Vẽ trạng thái cửa ở góc trái trên ---
-        status_position = (35, 35)  # Vị trí của vòng tròn
-        cv2.circle(display_frame, status_position, 10, self.door_open_color if door_open else self.door_closed_color, -1)
+        # Tính vùng nhận diện ở giữa
+        box_width = 300
+        box_height = 400
+        box_x = (width - box_width) // 2
+        box_y = (height - box_height) // 2
+
+        # --- Vẽ trạng thái cửa ---
+        status_position = (35, 35)
+        cv2.circle(display_frame, status_position, 10, self.door_open_color if door_open else self.door_closed_color,
+                   -1)
         door_status = "DOOR OPENED" if door_open else "DOOR CLOSED"
         cv2.putText(display_frame, door_status, (50, 42),
                     self.font, 0.7, self.door_open_color if door_open else self.door_closed_color, 2, cv2.LINE_AA)
 
-        # --- Nếu camera là EXIT, hiển thị nhãn "EXIT CAMERA" ở góc trên bên phải ---
+        # --- EXIT CAMERA label nếu cần ---
         if self.camera_type != "ENTRY":
             cv2.putText(display_frame, "EXIT CAMERA", (width - 200, 30),
                         self.font, 0.8, (229, 192, 123), 2, cv2.LINE_AA)
 
-        # --- Hiển thị access status ở giữa phía trên (nếu có) ---
+        # --- ACCESS STATUS ---
         if access_status:
             if access_status == "AUTHORIZED":
-                status_color = (0, 255, 0)  # Green
+                status_color = (0, 255, 0)
                 auth_text = "ACCESS GRANTED"
             elif access_status == "DENIED":
-                status_color = (0, 0, 255)  # Red
+                status_color = (0, 0, 255)
                 auth_text = "ACCESS DENIED"
             else:
-                status_color = (0, 165, 255)  # Orange
+                status_color = (0, 165, 255)
                 auth_text = "VERIFYING ACCESS..."
             cv2.putText(display_frame, auth_text, (int(width / 2) - 150, 30),
                         self.font, 0.8, status_color, 2, cv2.LINE_AA)
+
             if status_message and status_message.strip():
                 clean_message = ''.join(c if ord(c) < 128 else '_' for c in status_message)
                 if len(clean_message) > 40:
                     words = clean_message.split()
-                    first_line = []
-                    second_line = []
-                    char_count = 0
+                    first_line, second_line, char_count = [], [], 0
                     for word in words:
                         if char_count + len(word) < 40:
                             first_line.append(word)
                             char_count += len(word) + 1
                         else:
                             second_line.append(word)
-                    cv2.putText(display_frame, ' '.join(first_line), (30, 60),
-                                self.font, 0.6, status_color, 2, cv2.LINE_AA)
+                    cv2.putText(display_frame, ' '.join(first_line), (30, 60), self.font, 0.6, status_color, 2,
+                                cv2.LINE_AA)
                     if second_line:
-                        cv2.putText(display_frame, ' '.join(second_line), (30, 90),
-                                    self.font, 0.6, status_color, 2, cv2.LINE_AA)
+                        cv2.putText(display_frame, ' '.join(second_line), (30, 90), self.font, 0.6, status_color, 2,
+                                    cv2.LINE_AA)
                 else:
-                    cv2.putText(display_frame, clean_message, (30, 60),
-                                self.font, 0.6, status_color, 2, cv2.LINE_AA)
+                    cv2.putText(display_frame, clean_message, (30, 60), self.font, 0.6, status_color, 2, cv2.LINE_AA)
 
-        # --- Hiển thị tên người dùng bên dưới (chỉ hiển thị tên) ---
+        # --- Tên người dùng dưới cùng ---
         if name is not None:
             bottom_text = name
         else:
-            bottom_text = "Vui long de khuon mat gan khung trang"
+            bottom_text = "Put your face near white box"
         cv2.putText(display_frame, bottom_text, (30, height - 30),
                     self.font, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
 
-        # --- Vẽ viền ngoài cho frame (với các góc nổi bật) ---
+        # --- Viền UI 4 góc ---
         border_color = (255, 255, 255)
-        border_thickness = 2
         corner_length = 40
-
         cv2.rectangle(display_frame, (0, 0), (width - 1, height - 1), (0, 0, 0), 3)
-        cv2.rectangle(display_frame, (2, 2), (width - 3, height - 3), (255, 255, 255), 1)
+        cv2.rectangle(display_frame, (2, 2), (width - 3, height - 3), border_color, 1)
+        # 4 góc
+        cv2.line(display_frame, (20, 20), (60, 20), border_color, 2)
+        cv2.line(display_frame, (20, 20), (20, 60), border_color, 2)
+        cv2.line(display_frame, (width - 20, 20), (width - 60, 20), border_color, 2)
+        cv2.line(display_frame, (width - 20, 20), (width - 20, 60), border_color, 2)
+        cv2.line(display_frame, (20, height - 20), (60, height - 20), border_color, 2)
+        cv2.line(display_frame, (20, height - 20), (20, height - 60), border_color, 2)
+        cv2.line(display_frame, (width - 20, height - 20), (width - 60, height - 20), border_color, 2)
+        cv2.line(display_frame, (width - 20, height - 20), (width - 20, height - 60), border_color, 2)
 
-        # Góc trên trái
-        cv2.line(display_frame, (20, 20), (20 + corner_length, 20), border_color, border_thickness)
-        cv2.line(display_frame, (20, 20), (20, 20 + corner_length), border_color, border_thickness)
-        # Góc trên phải
-        cv2.line(display_frame, (width - 20, 20), (width - 20 - corner_length, 20), border_color, border_thickness)
-        cv2.line(display_frame, (width - 20, 20), (width - 20, 20 + corner_length), border_color, border_thickness)
-        # Góc dưới trái
-        cv2.line(display_frame, (20, height - 20), (20 + corner_length, height - 20), border_color, border_thickness)
-        cv2.line(display_frame, (20, height - 20), (20, height - 20 - corner_length), border_color, border_thickness)
-        # Góc dưới phải
-        cv2.line(display_frame, (width - 20, height - 20), (width - 20 - corner_length, height - 20), border_color, border_thickness)
-        cv2.line(display_frame, (width - 20, height - 20), (width - 20, height - 20 - corner_length), border_color, border_thickness)
-
-        # Trả về processed frame và một tuple dummy cho detection box (để không gây lỗi unpack)
-        return display_frame, (0, 0, 0, 0)
+        # Trả về frame và box cho nhận diện (dù không vẽ)
+        return display_frame, (box_x, box_y, box_width, box_height)
 
     def is_stable_detection(self, current_name):
         """
