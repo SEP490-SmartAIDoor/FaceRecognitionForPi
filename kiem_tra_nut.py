@@ -1,70 +1,47 @@
 #!/usr/bin/env python3
-# simple_gpio_test.py
+import lgpio
 import time
 import sys
 
-try:
-    import lgpio
+# --- Configuration ---
+GPIO_PIN = 17         # BCM pin
+POLL_INTERVAL = 0.1   # seconds between reads
 
-    LGPIO_AVAILABLE = True
-    print("[INFO] Đã nhận diện thư viện lgpio")
-except ImportError:
-    LGPIO_AVAILABLE = False
-    print("[ERROR] Không thể import lgpio")
-    sys.exit(1)
+def main():
+    # Open gpiochip0
+    handle = lgpio.gpiochip_open(0)
+    if handle < 0:
+        print(f"[ERROR] Could not open gpiochip: {lgpio.error_text(handle)}")
+        sys.exit(1)
 
-# Cấu hình chân GPIO để test
-BUTTON_PIN = 17  # Thay đổi nếu bạn đang sử dụng chân khác
+    # Claim GPIO_PIN as input with internal pull‑up
+    flags = lgpio.SET_PULL_UP       # for pull‑down use lgpio.SET_PULL_DOWN
+    r = lgpio.gpio_claim_input(handle, GPIO_PIN, flags)
+    if r < 0:
+        print(f"[ERROR] Could not claim GPIO{GPIO_PIN}: {lgpio.error_text(r)}")
+        lgpio.gpiochip_close(handle)
+        sys.exit(1)
 
-if __name__ == "__main__":
-    print("=== Kiểm tra đơn giản trạng thái GPIO ===")
+    print(f"Testing button on GPIO{GPIO_PIN} (pull-up). Press Ctrl+C to exit.")
+    last_state = None
 
     try:
-        # Mở kết nối GPIO
-        chip = lgpio.gpiochip_open(0)
-
-        # Cấu hình chân là input
-        lgpio.gpio_claim_input(chip, BUTTON_PIN)
-        print(f"[INFO] Đã cấu hình GPIO {BUTTON_PIN} là input")
-
-        # Thử kích hoạt pull-up nội bộ (có thể không hoạt động trên tất cả các phiên bản lgpio)
-        try:
-            # Cấu hình 2 là BIAS_PULL_UP trên một số phiên bản (không phải tất cả)
-            lgpio.gpio_claim_input(chip, BUTTON_PIN, 2)
-            print("[INFO] Đã thử kích hoạt pull-up nội bộ (không đảm bảo hoạt động)")
-        except:
-            print("[INFO] Không thể kích hoạt pull-up nội bộ - cần điện trở kéo lên bên ngoài")
-
-        print("\nĐang đọc trạng thái GPIO. Nhấn Ctrl+C để thoát.\n")
-        print("Trạng thái 0 = LOW (nút được nhấn)")
-        print("Trạng thái 1 = HIGH (nút không được nhấn)")
-        print("-" * 50)
-
-        counter = 0
         while True:
-            # Đọc trạng thái GPIO
-            state = lgpio.gpio_read(chip, BUTTON_PIN)
-
-            # In kết quả mỗi giây
-            print(f"GPIO {BUTTON_PIN} = {state} {'(NHẤN)' if state == 0 else '(KHÔNG NHẤN)'}")
-
-            # In một thông báo gợi ý sau mỗi 5 lần đọc
-            counter += 1
-            if counter % 5 == 0:
-                print("\nNếu luôn thấy 0 (NHẤN): Chân GPIO đang được kéo xuống GND")
-                print("Nếu luôn thấy 1 (KHÔNG NHẤN): Chân GPIO đang được kéo lên với pull-up")
-                print("Nếu thay đổi giữa 0 và 1 khi nhấn: Kết nối đúng!")
-                print("-" * 50)
-
-            time.sleep(1)
-
+            lvl = lgpio.gpio_read(handle, GPIO_PIN)
+            # pull‑up: HIGH (1) = released, LOW (0) = pressed
+            state = "PRESSED" if lvl == 0 else "RELEASED"
+            if state != last_state:
+                timestamp = time.strftime("%H:%M:%S")
+                print(f"[{timestamp}] Button {state}")
+                last_state = state
+            time.sleep(POLL_INTERVAL)
     except KeyboardInterrupt:
-        print("\nKiểm tra kết thúc.")
+        pass
     finally:
-        if 'chip' in locals():
-            try:
-                lgpio.gpio_free(chip, BUTTON_PIN)
-                lgpio.gpiochip_close(chip)
-                print("[INFO] Đã giải phóng tài nguyên GPIO")
-            except:
-                pass
+        # Release and close
+        lgpio.gpio_free(handle, GPIO_PIN)
+        lgpio.gpiochip_close(handle)
+        print("Exiting program.")
+
+if __name__ == "__main__":
+    main()
