@@ -767,6 +767,7 @@ class FaceRecognitionDoorSystem:
             frame_counter = 0
             last_fps_check = time.time()
             frames_count = 0
+            frame_skip = 5
             # Prepare dummy frames if cameras don't work
             entry_dummy_frame = None
             exit_dummy_frame = None
@@ -791,6 +792,8 @@ class FaceRecognitionDoorSystem:
                 # Get frame from entry camera (or create dummy frame)
                 entry_frame = self.get_camera_frame('entry')
                 if entry_frame is None:
+                    # Handle no camera case
+                    entry_frame = entry_dummy_frame
                     if entry_dummy_frame is None:
                         # Create dummy frame
                         entry_dummy_frame = np.zeros((Config.CAMERA_HEIGHT, Config.CAMERA_WIDTH, 3), dtype=np.uint8)
@@ -798,8 +801,15 @@ class FaceRecognitionDoorSystem:
                                     cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
                     entry_frame = entry_dummy_frame
 
-                # Process entry frame
-                processed_entry_frame = self.process_entry_frame(entry_frame)
+                # Always draw basic UI first
+                base_frame, _ = self.entry_ui_helper.draw_ui(entry_frame, self.door_controller.is_door_open())
+                # Only process every Nth frame
+                if frame_counter % frame_skip == 0:
+                    processed_frame = self.process_entry_frame(base_frame)
+                else:
+                    processed_frame = base_frame
+
+                frame_counter += 1
 
                 # Get frame from exit camera if available
                 exit_frame = None
@@ -824,7 +834,7 @@ class FaceRecognitionDoorSystem:
                 if time.time() - last_fps_check >= 1.0:
                     fps = frames_count / (time.time() - last_fps_check)
                     # Add FPS to frames
-                    cv2.putText(processed_entry_frame, f"FPS: {fps:.2f}", (10, 70),
+                    cv2.putText(processed_frame, f"FPS: {fps:.2f}", (10, 70),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
                     if processed_exit_frame is not None:
                         cv2.putText(processed_exit_frame, f"FPS: {fps:.2f}", (10, 70),
@@ -834,7 +844,7 @@ class FaceRecognitionDoorSystem:
 
                 # Display frames if SHOW_WINDOW = True or not on Raspberry Pi
                 if Config.SHOW_WINDOW or not IS_RASPBERRY_PI:
-                    cv2.imshow('Entry Camera', processed_entry_frame)
+                    cv2.imshow('Entry Camera', processed_frame)
                     if processed_exit_frame is not None:
                         cv2.imshow('Exit Camera', processed_exit_frame)
 

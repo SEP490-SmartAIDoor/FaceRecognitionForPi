@@ -1,36 +1,20 @@
-# access_logger.py
 import os
 import csv
 import time
 import datetime
 from enum import Enum
-import json
 import platform
 import threading
-import sys
-
+import queue
 
 class AccessLogType(Enum):
-    """Types of access log entries"""
     ENTRY = 1
     EXIT = 2
     DENIED = 3
     ERROR = 4
 
-
 class AccessLogger:
-    """
-    Service to log access events both locally and to the API
-    """
-
-    def __init__(self, api_service=None, log_to_api=True):
-        """
-        Initialize the access logger
-
-        Args:
-            api_service: API service for logging to backend (optional)
-            log_to_api (bool): Whether to log to API
-        """
+    def __init__(self, api_service=None, log_to_api=True, flush_interval=5, batch_size=10):
         self.api_service = api_service
         self.log_to_api = log_to_api
 
@@ -38,13 +22,11 @@ class AccessLogger:
         self.log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
         os.makedirs(self.log_dir, exist_ok=True)
 
-        # Initialize local log file
         self.log_file = os.path.join(
             self.log_dir,
             f"access_log_{datetime.datetime.now().strftime('%Y-%m-%d')}.csv"
         )
 
-        # Create log file with headers if it doesn't exist
         if not os.path.exists(self.log_file):
             try:
                 with open(self.log_file, 'w', newline='', encoding='utf-8') as f:
@@ -61,71 +43,95 @@ class AccessLogger:
             except Exception as e:
                 print(f"[WARNING] Could not create log file: {e}")
 
+        # Buffer settings
+        self.log_buffer = []
+        self.buffer_lock = threading.Lock()
+        self.batch_size = batch_size
+        self.flush_interval = flush_interval
+
+        # Start background flushing thread
+        self.running = True
+        self.flush_thread = threading.Thread(target=self._flush_worker, daemon=True)
+        self.flush_thread.start()
+
     def log_access(self, employee_id, employee_name=None, log_type=AccessLogType.ENTRY,
                    success=True, message="", async_log=True):
-        """
-        Log an access event
+        log_entry = {
+            "timestamp": datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            "employee_id": employee_id,
+            "employee_name": employee_name or "Unknown",
+            "log_type": log_type.name if hasattr(log_type, 'name') else str(log_type),
+            "success": "Yes" if success else "No",
+            "message": self._clean_message(message),
+            "system_info": f"{platform.system()} {platform.machine()}"
+        }
 
-        Args:
-            employee_id (str): Employee ID
-            employee_name (str): Employee name
-            log_type (AccessLogType): Type of log entry
-            success (bool): Whether the access was successful
-            message (str): Additional message
-            async_log (bool): Whether to log asynchronously
-        """
         if async_log:
-            # Start a new thread to handle logging
-            thread = threading.Thread(
-                target=self._log_access_internal,
-                args=(employee_id, employee_name, log_type, success, message)
-            )
-            thread.daemon = True
-            thread.start()
+            with self.buffer_lock:
+                self.log_buffer.append(log_entry)
         else:
-            self._log_access_internal(employee_id, employee_name, log_type, success, message)
+            # Sync write immediately
+            self._write_log_entry(log_entry)
 
-    def _log_access_internal(self, employee_id, employee_name, log_type, success, message):
-        """Internal method to log access events"""
-        timestamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        system_info = f"{platform.system()} {platform.machine()}"
-
-        # Ensure ASCII only for log messages to avoid encoding problems
-        if message:
-            # Replace non-ASCII characters or use transliteration
+    def _flush_worker(self):
+        """Background thread to flush buffer to disk"""
+        while self.running:
             try:
-                message = message.encode('ascii', 'replace').decode('ascii')
-            except:
-                message = "Message contains non-ASCII characters"
+                time.sleep(self.flush_interval)
+                self.flush_logs()
+            except Exception as e:
+                print(f"[ERROR] in flush worker: {e}")
 
-        # Log to local file
+    def flush_logs(self):
+        """Flush log buffer to disk"""
+        with self.buffer_lock:
+            if not self.log_buffer:
+                return
+
+            try:
+                with open(self.log_file, 'a', newline='', encoding='utf-8') as f:
+                    writer = csv.writer(f)
+                    for entry in self.log_buffer:
+                        writer.writerow([
+                            entry["timestamp"],
+                            entry["employee_id"],
+                            entry["employee_name"],
+                            entry["log_type"],
+                            entry["success"],
+                            entry["message"],
+                            entry["system_info"]
+                        ])
+                print(f"[INFO] Flushed {len(self.log_buffer)} log entries to file.")
+                self.log_buffer.clear()
+
+            except Exception as e:
+                print(f"[ERROR] Failed to flush logs: {e}")
+
+    def _write_log_entry(self, entry):
+        """Immediately write a single log entry"""
         try:
             with open(self.log_file, 'a', newline='', encoding='utf-8') as f:
                 writer = csv.writer(f)
                 writer.writerow([
-                    timestamp,
-                    employee_id,
-                    employee_name or "Unknown",
-                    log_type.name if hasattr(log_type, 'name') else str(log_type),
-                    "Yes" if success else "No",
-                    message,
-                    system_info
+                    entry["timestamp"],
+                    entry["employee_id"],
+                    entry["employee_name"],
+                    entry["log_type"],
+                    entry["success"],
+                    entry["message"],
+                    entry["system_info"]
                 ])
-
-            print(f"[INFO] Access log entry created: {employee_name or employee_id}, {log_type}")
         except Exception as e:
-            print(f"[ERROR] Failed to write to local log file: {str(e)}")
+            print(f"[ERROR] Failed to write immediate log entry: {e}")
 
-            # Fallback to simple console logging
-            print(f"[LOG] {timestamp} - {employee_id} - {log_type} - {'Success' if success else 'Failed'} - {message}")
+    def _clean_message(self, message):
+        """Ensure ASCII only message"""
+        try:
+            return message.encode('ascii', 'replace').decode('ascii')
+        except:
+            return "Message encoding error"
 
-        # Log to API if enabled
-        if self.log_to_api and self.api_service:
-            try:
-                # API logging would be implemented here
-                # This is a placeholder for the actual API call
-                print(f"[INFO] Logging to API: {employee_id}, {log_type}")
-                # Implement API logging when the endpoint is available
-                pass
-            except Exception as e:
-                print(f"[ERROR] Failed to log to API: {str(e)}")
+    def stop(self):
+        """Stop flushing thread and flush remaining logs"""
+        self.running = False
+        self.flush_logs()
