@@ -3,10 +3,14 @@ import os
 import sys
 import time
 import threading
-import lgpio
+# Attempt to import lgpio; if not available, we'll fallback to simulation
+try:
+    import lgpio
+except ImportError:
+    lgpio = None  # Fake lgpio nếu không cài
 
-# If DOOR_SIMULATION=true in env, run in simulation mode
-SIMULATION_MODE = os.environ.get('DOOR_SIMULATION', 'false').lower() == 'true'
+# If DOOR_SIMULATION=true in env, or lgpio not available, run in simulation mode
+SIMULATION_MODE = os.environ.get('DOOR_SIMULATION', 'false').lower() == 'true' or lgpio is None
 
 class ButtonController:
     def __init__(self, button_pin, door_controller, debounce_time=0.5):
